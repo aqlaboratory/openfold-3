@@ -709,7 +709,7 @@ class TestInferenceCommandLineSettings:
         assert list(isolated_tmp.glob("of3-of-*")) == []
 
     @pytest.mark.parametrize(
-        ("cleanup_msa_dir", "save_template_data", "kept"),
+        ("cleanup_msa_dir", "save_template_data", "template_kept"),
         [
             pytest.param(True, False, False, id="cleanup->removed"),
             pytest.param(True, True, True, id="cleanup+save->kept"),
@@ -718,7 +718,12 @@ class TestInferenceCommandLineSettings:
         ],
     )
     def test_cleanup_respects_template_cleanup_setting(
-        self, tmp_path, dummy_ckpt_file, cleanup_msa_dir, save_template_data, kept
+        self,
+        tmp_path,
+        dummy_ckpt_file,
+        cleanup_msa_dir,
+        save_template_data,
+        template_kept,
     ):
         expt_config = InferenceExperimentConfig(
             inference_ckpt_path=dummy_ckpt_file,
@@ -739,7 +744,7 @@ class TestInferenceCommandLineSettings:
 
         runner.cleanup_intermediates()
 
-        assert artifact.is_file() == kept
+        assert artifact.is_file() == template_kept
 
     def test_template_directory_reservation_rejects_existing_path(
         self,

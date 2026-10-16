@@ -44,6 +44,7 @@ from openfold3.core.data.framework.data_module import (
 )
 from openfold3.core.runners.writer import OF3OutputWriter
 from openfold3.core.utils.callbacks import (
+    LogExperimentConfig,
     LogInferenceQuerySet,
     MemorySnapshot,
     PredictTimer,
@@ -839,6 +840,7 @@ class InferenceExperimentRunner(ExperimentRunner):
                 ),
                 PredictTimer(self.output_dir),
                 LogInferenceQuerySet(self.output_dir),
+                LogExperimentConfig(self.output_dir, self.experiment_config),
             ]
         )
         return _callbacks

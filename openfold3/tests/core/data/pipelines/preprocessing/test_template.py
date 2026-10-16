@@ -997,7 +997,9 @@ def test_reused_query_set_finds_saved_template_structures(tmp_path, caplog):
     TemplatePreprocessor(input_set=query_set, config=runs[0])()
     TemplatePreprocessor(input_set=query_set, config=runs[1])()
     assert runs[1].structure_directory == saved
+    assert "WARNING" not in caplog.text
 
     (saved / TEMPLATE_CIF).unlink()
     TemplatePreprocessor(input_set=query_set, config=runs[2])()
-    assert TEMPLATE_CIF in caplog.text
+    assert runs[2].structure_directory == saved
+    assert str(saved / TEMPLATE_CIF) in caplog.text

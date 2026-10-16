@@ -326,3 +326,20 @@ class LogInferenceQuerySet(pl.Callback):
                     indent=4
                 )
             )
+
+
+class LogExperimentConfig(pl.Callback):
+    """Record the experiment config with the template settings preprocessing used."""
+
+    def __init__(self, output_dir: Path, experiment_config):
+        self.output_dir = output_dir
+        self.experiment_config = experiment_config
+
+    @rank_zero_only
+    def on_predict_start(self, trainer, pl_module):
+        used = trainer.datamodule.inference_config.template_preprocessor_settings
+        config = self.experiment_config.model_copy(
+            update={"template_preprocessor_settings": used}
+        )
+        log_path = self.output_dir / "experiment_config.json"
+        log_path.write_text(config.model_dump_json(indent=4))

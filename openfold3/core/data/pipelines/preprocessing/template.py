@@ -1981,11 +1981,7 @@ class TemplatePreprocessor:
                 pdb_id = chain.template_entry_chain_ids[0].split("_")[0]
                 file_name = f"{pdb_id}.{self.structure_file_format}"
                 saved = Path(cache_entry).parent.parent / "template_structures"
-                if (
-                    can_switch
-                    and not (self.structure_directory / file_name).exists()
-                    and (saved / file_name).exists()
-                ):
+                if can_switch and not (self.structure_directory / file_name).exists():
                     # Featurization reads structure_directory from the shared settings
                     self.structure_directory = self.config.structure_directory = saved
                     can_switch = False
