@@ -16,10 +16,11 @@
 
 import dataclasses
 import logging
-import pickle as pkl
-from datetime import date, datetime
+import os
+from collections.abc import MutableMapping, Sequence
+from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import biotite.structure as struc
 import numpy as np
@@ -29,6 +30,11 @@ from biotite.structure.io.pdbx import CIFFile
 from openfold3.core.data.io.structure.atom_array import read_atomarray_from_npz
 from openfold3.core.data.io.structure.ccd_sqlite import CCDLike
 from openfold3.core.data.io.structure.cif import SkippedStructure, parse_mmcif
+from openfold3.core.data.io.structure.template_metadata import (
+    ChainRuleError,
+    chain_sequence_from_atom_array,
+    select_single_residue_per_res_id,
+)
 from openfold3.core.data.primitives.featurization.structure import get_token_starts
 from openfold3.core.data.primitives.quality_control.logging_utils import (
     log_runtime_memory,
@@ -42,10 +48,16 @@ from openfold3.core.data.primitives.structure.metadata import get_cif_block
 from openfold3.core.data.primitives.structure.unresolved import (
     add_unresolved_atoms,
 )
-from openfold3.core.data.resources.residues import (
-    MOLECULE_TYPE_TO_RESIDUES_3,
-    MoleculeType,
-)
+from openfold3.core.data.resources.residues import STANDARD_PROTEIN_RESIDUES_3
+
+if TYPE_CHECKING:
+    from openfold3.core.data.io.structure.template_metadata import (
+        TemplateMetadataIndex,
+    )
+    from openfold3.core.data.pipelines.sample_processing.template_candidates import (
+        TemplateChainCache,
+    )
+    from openfold3.core.data.resources.ccd_one_letter import OneLetterTable
 
 logger = logging.getLogger(__name__)
 
@@ -100,53 +112,21 @@ class TemplateCandidate:
         return f"{self.template_id}#{self.row_index}"
 
 
-@dataclasses.dataclass(frozen=True)
-class TemplateCacheEntry:
-    """Class storing the template alignment and query-to-template map.
-
-    This is the in-memory form of a single entry in a per-chain template cache npz,
-    used both when writing the cache during preprocessing and when reading it back
-    during sample processing. Instances are immutable; use `dataclasses.replace` to
-    derive a modified entry (see `subset_template_index_map`).
-
-    Attributes:
-        template_pdb_chain_id (str):
-            The PDB+chain ID of the template structure.
-        index (int):
-            The row index of the template hit in the hmmsearch+hmmalign alignment.
-        release_date (datetime | str):
-            The release date of the template structure. The legacy training pipeline
-            writes a "%Y-%m-%d" string, the inference pipeline a datetime.
-        idx_map (np.ndarray[int]):
-            Dictionary mapping tokens that fall into the crop to corresponding residue
-            indices in the matching alignment.
-        cif_path (Path | None):
-            Original CIF file path for CIF-direct mode."""
-
-    index: int
-    release_date: datetime | str
-    idx_map: np.ndarray[int]
-    cif_path: Path | None = None
-
-    def to_dict(self) -> dict[str, Any]:
-        """Serializes to the plain dict stored under one template ID in the cache npz.
-
-        None-valued fields are omitted so entries stay minimal, and `cif_path` is
-        written as a string.
-        """
-        data = {
-            "index": self.index,
-            "release_date": self.release_date,
-            "idx_map": self.idx_map,
-        }
-        if self.cif_path is not None:
-            data["cif_path"] = str(self.cif_path)
-        return data
-
-
 @dataclasses.dataclass(frozen=False)
 class TemplateSlice:
     """An AtomArray wrapper class for also storing the token positions.
+
+    Invariants (checked by ``map_token_pos_to_template_residues``, which builds it):
+    - ``atom_array`` is one protein template chain with exactly one residue per
+      residue ID, in strictly increasing residue ID order, and is a new array (the
+      loaded template chain is never modified);
+    - residue k of ``atom_array`` pairs with the k-th aligned query residue;
+    - ``len(template_residue_repeats)`` is the number of residues, every repeat is at
+      least 1 and the repeats sum to ``len(query_token_positions)``;
+    - ``query_token_positions`` are unique, grouped per query residue in residue
+      order (a query residue tokenized per atom has a repeat above 1).
+    Unresolved atoms have NaN coordinates, and a residue may lack atoms entirely; the
+    featurization masks them. All paired residues may be unresolved.
 
     Attributes:
         atom_array (AtomArray):
@@ -170,17 +150,19 @@ class TemplateSlice:
 class TemplateSliceCollection:
     """Class for all cropped templates of all chains of a query assembly.
 
-    Note: only contains templates for chains that have at least one residue that aligns
-    to a query residue in the crop. Lists for chains that have no such templates are
-    empty.
+    Slot i of a chain is list index i: it holds the slice of the chain's i-th sampled
+    template, or None if that template gives nothing for the chain (no aligned
+    residue in the crop, structure not loadable, or inconsistent with its metadata).
+    Empty slots are not compacted, so a slot's index always matches the draw. Chains
+    without templates map to an empty list; chains that are not considered (not
+    protein, too few tokens in the crop) have no key.
 
     Attributes:
-        template_slices (dict[int, list[TemplateSlice]]):
-            Dict mapping query chain ID to a list of cropped template AtomArray objects
-            with the query token position to template residue ID map.
+        template_slices (dict[str, list[TemplateSlice | None]]):
+            Dict mapping query chain ID to its template slots.
     """
 
-    template_slices: dict[str, list[TemplateSlice]]
+    template_slices: dict[str, list[TemplateSlice | None]]
 
 
 def get_query_structure_res_ids(atom_array_cropped_chain: AtomArray) -> np.ndarray[int]:
@@ -198,286 +180,237 @@ def get_query_structure_res_ids(atom_array_cropped_chain: AtomArray) -> np.ndarr
     return atom_array_cropped_chain[cropped_query_res_starts].res_id.astype(int)
 
 
-@log_runtime_memory(runtime_dict_key="runtime-template-proc-sample", multicall=True)
-def sample_templates(
-    assembly_data: dict[str, dict[str, Any]],
-    template_cache_directory: Path | None,
-    n_templates: int,
-    take_top_k: bool,
-    chain_id: str,
-    template_structure_array_directory: Path | None,
-    template_file_format: str,
-    use_roda_monomer_format: bool = False,
-) -> dict[str, TemplateCacheEntry] | dict[None]:
-    """Samples templates to featurize for a given chain.
-
-    Follows the logic in section 2.4 of the AF3 SI.
-
-    Args:
-        assembly_data (dict[str, dict[str, Any]]):
-            Dict containing the alignment representatives and template IDs for each
-            chain.
-        template_cache_directory (Path | None):
-            The directory where the template cache is stored during training. For
-            inference, full paths to template cache entries are provided in the
-            `template_alignment_file_path` field of the `Chain` class following template
-            preprocessing.
-        n_templates (int):
-            The max number of templates to sample for each chain.
-        take_top_k (bool):
-            Whether to take the top K templates (True) or sample randomly (False).
-        chain_id (str):
-            The chain ID for which to sample the templates.
-        template_structure_array_directory (Path | None):
-            The directory where the preparsed and pre-processed template structure
-            arrays are stored.
-        template_file_format (str):
-            The format of the template structures.
-        use_roda_monomer_format (bool):
-            Whether template cache filepath is expected to be in the s3 RODA monomer
-            format: <aln_dir>/<mgy_id>/template.npz
-
-
-    Returns:
-        dict[str, TemplateCacheEntry] | dict[None]:
-            The sampled template data per chain given chain.
-    """
-    if not template_structure_array_directory and not template_cache_directory:
-        return {}
-
-    chain_data = assembly_data[chain_id]
-    template_ids = chain_data["template_ids"]
-    if not template_ids:
-        return {}
-
-    template_ids = np.array(template_ids)
-
-    # Subset the template IDs to only those that have a pre-parsed structure array
-    # Some arrays may be missing due to preprocessing errors
-    # TODO: add logging for this
-    if template_structure_array_directory is not None:
-        template_array_paths = []
-        for template_id in template_ids:
-            template_pdb_id = template_id.split("_")[0]
-            template_struct_path = (
-                template_structure_array_directory
-                / f"{template_pdb_id}/{template_id}.{template_file_format}"
-            )
-
-            if not template_struct_path.exists():
-                logger.warning(f"Template path does not exist: {template_struct_path}")
-
-            template_array_paths.append(template_struct_path)
-
-        template_ids = template_ids[
-            np.array([p.exists() for p in template_array_paths]).astype(bool)
-        ]
-
-    l = len(template_ids)
-    if l == 0:
-        return {}
-
-    # Sample actual number of templates to use
-    if take_top_k:
-        k = np.min([l, n_templates])
-    else:
-        k = np.min([np.random.randint(0, l + 1), n_templates])
-
-    if k > 0 and template_cache_directory is not None:
-        # Load template cache entry numpy file
-        # From the representative ID during training
-        if "alignment_representative_id" in chain_data:
-            if use_roda_monomer_format:
-                template_file_name = (
-                    Path(chain_data["alignment_representative_id"]) / "template.npz"
-                )
-            else:
-                template_file_name = Path(
-                    chain_data["alignment_representative_id"] + ".npz"
-                )
-
-            template_cache_path = template_cache_directory / template_file_name
-
-        # From the file path during inference
-        else:
-            template_cache_path = chain_data["cache_entry_file_path"]
-
-        with np.load(template_cache_path, allow_pickle=True) as template_cache_npz:
-            # Unpack into dict
-            template_cache_entry = {
-                key: value.item() for key, value in template_cache_npz.items()
-            }
-
-        # Randomly sample k templates (core PDB training sets) or take top k templates
-        # (distillation, inference sets)
-        if take_top_k:
-            sampled_template_ids = template_ids[:k]
-        else:
-            sampled_template_ids = np.random.choice(template_ids, k, replace=False)
-
-        # Wrap each subdict in a TemplateCacheEntry
-        return {
-            template_id: TemplateCacheEntry(
-                index=template_cache_entry[template_id]["index"],
-                release_date=template_cache_entry[template_id]["release_date"],
-                idx_map=template_cache_entry[template_id]["idx_map"],
-                # TODO: this will never read cif_path from the cache
-            )
-            for template_id in sampled_template_ids
-        }
-
-    else:
-        return {}
-
-
 def subset_template_index_map(
-    template_cache_entry: TemplateCacheEntry, atom_array_query_chain: AtomArray
-) -> TemplateCacheEntry | None:
-    """Subsets the idx map to template residues that align to the query chain.
+    candidate: TemplateCandidate, atom_array_query_chain: AtomArray
+) -> TemplateCandidate | None:
+    """Subsets a candidate's residue map to the query residues of a chain.
 
     Args:
-        template_cache_entry (TemplateCacheEntry):
-            An entry from the template cache, containing an n-by-2 numpy array, 1st col:
-            query residue index, 2nd col: template residue index, only containing
-            positions that are non-gapped in the aligned template sequence.
+        candidate (TemplateCandidate):
+            The template candidate, with its full ``(query residue ID, template
+            residue ID)`` map.
         atom_array_query_chain (AtomArray):
             The query atom array for the current query chain. During training, this only
             contains the residues that are in the crop. During inference, this contains
             all residues of the query chain.
 
     Returns:
-        TemplateCacheEntry | None:
-            A copy of the entry whose idx map is restricted to the query chain, or None
-            if nothing aligns into it (for training samples, where the template falls
-            outside the crop).
+        TemplateCandidate | None:
+            The candidate with its map restricted to the chain's residues, or None if
+            no pair has its query residue in the chain (for training samples, where
+            the template falls outside the crop).
     """
-    idx_map = template_cache_entry.idx_map
-    idx_map = idx_map[idx_map[:, 0] != -1, :]
-
-    # Subset idx map to template residues that are in the query chain
+    idx_map = candidate.idx_map
     res_in_query = np.unique(atom_array_query_chain.res_id.astype(int))
-    idx_map_in_crop = idx_map[np.where(np.isin(idx_map[:, 0], res_in_query))[0]]
+    idx_map_in_crop = idx_map[np.isin(idx_map[:, 0], res_in_query)]
 
     # Zero (query, template) residue pairs in the crop
     if idx_map_in_crop.shape[0] == 0:
         return None
+    if idx_map_in_crop.shape[0] == idx_map.shape[0]:
+        return candidate
 
-    return dataclasses.replace(template_cache_entry, idx_map=idx_map_in_crop)
+    idx_map_in_crop.setflags(write=False)
+    return dataclasses.replace(candidate, idx_map=idx_map_in_crop)
+
+
+def _find_template_structure_file(
+    candidate: TemplateCandidate,
+    template_structure_sources: Sequence[tuple[Path, str]],
+) -> tuple[Path, bool] | None:
+    """The structure file to load a candidate from, and whether it is an array.
+
+    A directly given CIF file comes first; otherwise the first source directory with
+    a file for the chain: ``<directory>/<pdb_id>/<pdb_id>_<label chain>.npz`` for
+    structure arrays, ``<directory>/<pdb_id>.<format>`` for structure files.
+    """
+    if candidate.cif_path is not None:
+        return Path(candidate.cif_path), False
+    pdb_id = candidate.pdb_id
+    for directory, file_format in template_structure_sources:
+        is_array = file_format == "npz"
+        if is_array:
+            path = Path(directory) / pdb_id / f"{pdb_id}_{candidate.label_chain_id}.npz"
+        else:
+            path = Path(directory) / f"{pdb_id}.{file_format}"
+        if path.is_file():
+            return path, is_array
+    return None
+
+
+def _protein_label_chain_ids(
+    cif_file: CIFFile, atom_array: AtomArray[Any]
+) -> list[str]:
+    """Label chain IDs of the protein chains of a parsed structure file.
+
+    A chain is protein if the ``entity_poly.type`` of its entity is a polypeptide;
+    in a file without ``entity_poly``, if it has a standard amino acid residue.
+    """
+    labels = atom_array.get_annotation("label_asym_id")
+    unique_labels = list(dict.fromkeys(labels.tolist()))
+    block = get_cif_block(cif_file)
+    if "entity_poly" in block:
+        entity_poly = block["entity_poly"]
+        poly_types = dict(
+            zip(
+                entity_poly["entity_id"].as_array(str).tolist(),
+                entity_poly["type"].as_array(str).tolist(),
+                strict=True,
+            )
+        )
+        protein_labels = []
+        for label in unique_labels:
+            entity_ids = np.unique(atom_array.entity_id[labels == label])
+            if len(entity_ids) == 1 and poly_types.get(
+                str(entity_ids[0]), ""
+            ).startswith("polypeptide"):
+                protein_labels.append(label)
+        return protein_labels
+    return [
+        label
+        for label in unique_labels
+        if np.isin(
+            atom_array.res_name[labels == label], STANDARD_PROTEIN_RESIDUES_3
+        ).any()
+    ]
+
+
+def load_template_cif_chains(
+    path: Path,
+    label_chain_ids: Sequence[str] | None,
+    ccd: CCDLike,
+    cif_assembly_cache: MutableMapping[str, tuple[Any, ...]] | None,
+) -> dict[str, AtomArray[Any]]:
+    """The cleaned protein chains of a structure file.
+
+    Args:
+        path (Path):
+            The structure file.
+        label_chain_ids (Sequence[str] | None):
+            The label chains to clean; None cleans every protein chain, leaving out
+            (with a warning) chains that cannot be cleaned.
+        ccd (CCDLike):
+            The CCD.
+        cif_assembly_cache (MutableMapping[str, tuple] | None):
+            Parsed files of the sample, by real path.
+
+    Returns:
+        dict[str, AtomArray]:
+            The cleaned chains by label chain ID; chains that are not protein or have
+            no atoms are left out.
+    """
+    key = os.path.realpath(path)
+    parsed = None if cif_assembly_cache is None else cif_assembly_cache.get(key)
+    if parsed is None:
+        parsed = parse_mmcif(path)
+        if isinstance(parsed, SkippedStructure):
+            return {}
+        if cif_assembly_cache is not None:
+            cif_assembly_cache[key] = parsed
+    cif_file, atom_array_template_assembly = parsed
+
+    protein_labels = _protein_label_chain_ids(cif_file, atom_array_template_assembly)
+    if label_chain_ids is not None:
+        protein_labels = [label for label in label_chain_ids if label in protein_labels]
+    chains = {}
+    for label in protein_labels:
+        try:
+            chain = clean_template_atom_array(
+                atom_array_template_assembly, cif_file, label, ccd
+            )
+        except Exception as e:
+            # A named chain's error is the caller's; one chain that cannot be
+            # cleaned must not cost the file its other chains
+            if label_chain_ids is not None:
+                raise
+            logger.warning(
+                "Chain %s of template structure %s cannot be cleaned and is "
+                "skipped: %s: %s",
+                label,
+                path,
+                type(e).__name__,
+                e,
+            )
+            continue
+        if len(chain) > 0:
+            chains[label] = chain
+    return chains
 
 
 @log_runtime_memory(
     runtime_dict_key="runtime-template-proc-align-parse", multicall=True
 )
 def parse_template_structure(
-    template_structures_directory: Path | None,
-    template_structure_array_directory: Path | None,
-    template_pdb_chain_id: str,
-    template_file_format: str,
-    ccd: CIFFile | None,
-    cif_assembly_cache: dict[str, tuple] | None = None,
-    cif_path: Path | None = None,
-) -> AtomArray:
-    """Parses the template structure for the given chain.
+    candidate: TemplateCandidate,
+    template_structure_sources: Sequence[tuple[Path, str]],
+    ccd: CCDLike | None,
+    *,
+    cif_assembly_cache: MutableMapping[str, tuple] | None = None,
+    chain_memo: MutableMapping[tuple[str, str], Any] | None = None,
+    chain_cache: "TemplateChainCache | None" = None,
+) -> AtomArray | None:
+    """Loads the cleaned template chain of a candidate.
+
+    The structure file is the candidate's own CIF file if it has one, else the first
+    ``(directory, format)`` source that has a file for the chain: a structure array
+    ``<directory>/<pdb_id>/<pdb_id>_<label chain>.npz`` for ``npz``, or the entry's
+    structure file ``<directory>/<pdb_id>.<format>`` otherwise. The
+    sample's memo and then the template chain cache are consulted before the file is
+    read. The returned chain may be shared with other slots: callers must not modify
+    it.
 
     Args:
-        template_structures_directory (Path | None):
-            The directory where the raw template structures are stored.
-        template_structure_array_directory (Path | None):
-            The directory where the preparsed and pre-processed template structure
-            arrays are stored.
-        template_pdb_chain_id (str):
-            The PDB+chain ID of the template structure.
-        template_file_format (str):
-            The format of the template structures.
-        ccd (CIFFile | None):
-            Parsed CCD file.
-        cif_assembly_cache (dict[str, tuple] | None):
-            Optional cache dictionary mapping PDB IDs to (cif_file, atom_array_assembly)
-            tuples. Used to avoid re-parsing the same CIF file when multiple chains from
-            the same structure are needed.
-        cif_path (Path | None):
-            Direct path to the CIF file for CIF-direct mode.
-
-    Raises:
-        ValueError:
-            If neither template_structure_array_directory nor
-            template_structures_directory nor cif_path is provided.
+        candidate (TemplateCandidate):
+            The template candidate.
+        template_structure_sources (Sequence[tuple[Path, str]]):
+            Template structure directories and their formats, probed in order.
+        ccd (CCDLike | None):
+            The CCD; needed to clean chains parsed from structure files.
+        cif_assembly_cache (MutableMapping[str, tuple] | None):
+            Structure files parsed in this sample, by real path.
+        chain_memo (MutableMapping[tuple, Any] | None):
+            Chains loaded in this sample, by (real path, label chain ID).
+        chain_cache (TemplateChainCache | None):
+            The per-process template chain cache.
 
     Returns:
-        AtomArray:
-            The cleaned up template atom array for the given chain.
+        AtomArray | None:
+            The cleaned template chain, or None if no file exists for it or it is not
+            a protein chain.
     """
-    # Parse template IDs
-    pdb_id, chain_id = template_pdb_chain_id.split("_")
+    found = _find_template_structure_file(candidate, template_structure_sources)
+    if found is None:
+        return None
+    path, is_array = found
+    label = candidate.label_chain_id
 
-    # Initialize cache if not provided
-    if cif_assembly_cache is None:
-        cif_assembly_cache = {}
+    memo_key = (os.path.realpath(path), label)
+    if chain_memo is not None and memo_key in chain_memo:
+        return cast("AtomArray[Any] | None", chain_memo[memo_key])
 
-    # Parse the pre-parsed template structure array
-    if template_structure_array_directory is not None:
-        template_structure_array_file = (
-            template_structure_array_directory
-            / f"{pdb_id}/{pdb_id}_{chain_id}.{template_file_format}"
-        )
-
-        if template_file_format == "pkl":
-            with open(template_structure_array_file, "rb") as f:
-                atom_array_template_chain = pkl.load(f)
-        elif template_file_format == "npz":
-            atom_array_template_chain = read_atomarray_from_npz(
-                template_structure_array_file
-            )
+    atom_array_template_chain = (
+        chain_cache.get(path, label) if chain_cache is not None else None
+    )
+    if atom_array_template_chain is None:
+        if is_array:
+            atom_array_template_chain = read_atomarray_from_npz(path)
+            if chain_cache is not None:
+                chain_cache.put_file(path, {label: atom_array_template_chain})
         else:
-            raise ValueError(
-                f"Invalid template structure array format: {template_file_format}. "
-                "Only pickle or npz formats are supported."
+            # With a chain cache, every protein chain of the file is cleaned and
+            # cached, so later templates of the same entry are served from it
+            chains = load_template_cif_chains(
+                path,
+                None if chain_cache is not None else [label],
+                ccd,  # type: ignore[arg-type]  # callers with CIF sources pass a CCD
+                cif_assembly_cache,
             )
+            atom_array_template_chain = chains.get(label)
+            if chain_cache is not None and chains:
+                chain_cache.put_file(path, chains)
 
-    # CIF-direct mode: use the provided CIF path directly
-    elif cif_path is not None:
-        cache_key = str(cif_path)
-        if cache_key in cif_assembly_cache:
-            cif_file, atom_array_template_assembly = cif_assembly_cache[cache_key]
-            logger.info(f"[CACHE HIT] Using cached CIF-direct assembly for {cif_path}")
-        else:
-            result = parse_mmcif(cif_path)
-            if isinstance(result, SkippedStructure):
-                return None
-            cif_file, atom_array_template_assembly = result
-            cif_assembly_cache[cache_key] = (cif_file, atom_array_template_assembly)
-            logger.info(f"[CIF-DIRECT] Parsed {cif_path}")
-
-        atom_array_template_chain = clean_template_atom_array(
-            atom_array_template_assembly, cif_file, chain_id, ccd
-        )
-
-    # Parse and clean the raw template structure file from directory
-    elif template_structures_directory is not None:
-        # Check cache first to avoid re-parsing the same CIF file for different chains
-        if pdb_id in cif_assembly_cache:
-            cif_file, atom_array_template_assembly = cif_assembly_cache[pdb_id]
-            logger.info(f"[CACHE HIT] Using cached assembly for {pdb_id}")
-        else:
-            result = parse_mmcif(
-                template_structures_directory / Path(f"{pdb_id}.{template_file_format}")
-            )
-            if isinstance(result, SkippedStructure):
-                return None
-            cif_file, atom_array_template_assembly = result
-            cif_assembly_cache[pdb_id] = (cif_file, atom_array_template_assembly)
-            logger.info(f"[CACHE MISS] Parsed and cached assembly for {pdb_id}")
-
-        # Clean up the template atom array and subset to the chosen template chain
-        atom_array_template_chain = clean_template_atom_array(
-            atom_array_template_assembly, cif_file, chain_id, ccd
-        )
-    else:
-        raise ValueError(
-            "Either template_structure_array_directory or "
-            "template_structures_directory or cif_path must be provided."
-        )
-
+    if chain_memo is not None:
+        chain_memo[memo_key] = atom_array_template_chain
     return atom_array_template_chain
 
 
@@ -538,203 +471,182 @@ def clean_template_atom_array(
 
 @log_runtime_memory(runtime_dict_key="runtime-template-proc-align-map", multicall=True)
 def map_token_pos_to_template_residues(
-    template_slices: list[TemplateSlice],
-    template_cache_entry: TemplateCacheEntry,
+    candidate_in_crop: TemplateCandidate,
     atom_array_query_chain: AtomArray,
     atom_array_template_chain: AtomArray,
-) -> None:
-    """Creates index maps for the template residues that align to the query chain.
+) -> TemplateSlice | None:
+    """Pairs the template residues of a candidate with the query tokens they align to.
 
-    Note: during training, also subsets the template atom array to only contain residues
-    that align to query residues in the crop.
+    Residues are never dropped: residues that lack backbone or pseudo beta atoms are
+    kept and masked in the featurization.
 
     Args:
-        template_slices (list[TemplateSlice]):
-            List of atom arrays of a templates containing only residues that align to
-            query residues and the corresponding token positions and the
-            mapping from query token positions to template residue IDs.
-        template_cache_entry (TemplateCacheEntry):
-            An entry from the template cache, containing an n-by-2 numpy array, 1st col:
-            query residue index, 2nd col: template residue index, only containing
-            positions that are non-gapped in the aligned template sequence.
+        candidate_in_crop (TemplateCandidate):
+            The candidate, with its residue map restricted to the query chain
+            (``subset_template_index_map``).
         atom_array_query_chain (AtomArray):
             The query atom array for the current query chain. During training, this only
             contains the residues that are in the crop. During inference, this contains
             all residues of the query chain.
         atom_array_template_chain (AtomArray):
-            The template atom array for the current template chain.
+            The template atom array for the current template chain; not modified.
+
+    Returns:
+        TemplateSlice | None:
+            The template slice, or None if the template residues or the query tokens
+            do not match the residue map.
     """
-    idx_map_in_crop = template_cache_entry.idx_map
+    idx_map = candidate_in_crop.idx_map
 
-    # Get list of standard residues
-    template_molecule_type_id = np.unique(atom_array_template_chain.molecule_type_id)
-    if len(template_molecule_type_id) > 1:
-        raise ValueError("Found chain with more than 1 molecule type.")
-    else:
-        standard_residues = MOLECULE_TYPE_TO_RESIDUES_3[
-            MoleculeType(template_molecule_type_id)
-        ]
-
-    # Get template atom array with residues aligning to query residues in the crop
+    # Template residues that align to query residues in the crop (a new array)
     atom_array_cropped_template = atom_array_template_chain[
-        np.isin(
-            atom_array_template_chain.res_id.astype(int),
-            idx_map_in_crop[:, 1],
-        )
+        np.isin(atom_array_template_chain.res_id.astype(int), idx_map[:, 1])
     ]
-
-    # Drop nonstandard residues without backbone or pseudo-beta atoms
-    if ~np.all(np.isin(atom_array_cropped_template.res_name, standard_residues)):
-        # Check if any non-standard residues are missing backbone or pseudo-beta atoms
-        is_n = atom_array_cropped_template.atom_name == "N"
-        is_ca = atom_array_cropped_template.atom_name == "CA"
-        is_c = atom_array_cropped_template.atom_name == "C"
-
-        is_gly = atom_array_cropped_template.res_name == "GLY"
-        is_cb = atom_array_cropped_template.atom_name == "CB"
-        is_pseudo_beta_atom = (is_gly & is_ca) | (~is_gly & is_cb)
-
-        res_ids = atom_array_cropped_template.res_id.astype(np.int64)
-        unique_res_ids, res_idx = np.unique(res_ids, return_inverse=True)
-
-        # Accumulate presence for each required atom type
-        has_atom = np.zeros((unique_res_ids.size, 4), dtype=bool)
-        for col, mask in enumerate([is_n, is_ca, is_c, is_pseudo_beta_atom]):
-            np.logical_or.at(has_atom[:, col], res_idx, mask)
-
-        # Residues missing any of N/CA/C/pseudo-beta
-        missing_res_mask = ~has_atom.all(axis=1)
-
-        atom_array_cropped_template = atom_array_cropped_template[
-            ~missing_res_mask[res_idx]
-        ]
-        idx_map_in_crop = idx_map_in_crop[
-            np.isin(idx_map_in_crop[:, 1], unique_res_ids[~missing_res_mask])
-        ]
-
-    # Map query token positions to template residues
-    query_token_atoms = atom_array_query_chain[get_token_starts(atom_array_query_chain)]
-
-    # Get query tokens in the crop and to which template residues align
-    query_token_atoms_aligned_cropped = query_token_atoms[
-        np.isin(query_token_atoms.res_id, idx_map_in_crop[:, 0])
-    ]
-    # Expand residues tokenized per atom
-    _, repeats = np.unique(query_token_atoms_aligned_cropped.res_id, return_counts=True)
-
-    # Select highest occupancy residue for multi-occupancy residues
+    # One residue name per residue ID
+    atom_array_cropped_template = select_single_residue_per_res_id(
+        atom_array_cropped_template
+    )
     residue_starts = struc.get_residue_starts(atom_array_cropped_template)
-    if residue_starts.shape != repeats.shape:
-        # sort 1st by residue id and 2nd by descending per-residue occupancy
-        res_ids_multi_occ = atom_array_cropped_template[residue_starts].res_id
-        occ_sums = np.add.reduceat(
-            atom_array_cropped_template.occupancy, residue_starts
-        )
-        order = np.lexsort((-occ_sums, res_ids_multi_occ))
-        res_ids_sorted = res_ids_multi_occ[order]
+    if not np.array_equal(
+        atom_array_cropped_template.res_id[residue_starts].astype(int), idx_map[:, 1]
+    ):
+        return None
 
-        # keep first occurrence per residue id
-        order_to_keep = order[
-            np.concatenate(([True], res_ids_sorted[1:] != res_ids_sorted[:-1]))
-        ]
-        mask_singleocc = np.isin(
-            np.repeat(
-                np.arange(residue_starts.shape[0]),
-                np.diff(np.append(residue_starts, len(atom_array_cropped_template))),
-            ),
-            order_to_keep,
-        )
-        atom_array_cropped_template = atom_array_cropped_template[mask_singleocc]
+    # Query tokens of the aligned query residues, grouped per residue
+    query_token_atoms = atom_array_query_chain[get_token_starts(atom_array_query_chain)]
+    query_token_atoms = query_token_atoms[
+        np.isin(query_token_atoms.res_id, idx_map[:, 0])
+    ]
+    if np.any(np.diff(query_token_atoms.res_id) < 0):
+        return None
+    # Expand residues tokenized per atom
+    query_res_ids, repeats = np.unique(query_token_atoms.res_id, return_counts=True)
+    if not np.array_equal(query_res_ids, idx_map[:, 0]):
+        return None
 
-        # Recompute residue starts
-        residue_starts = struc.get_residue_starts(atom_array_cropped_template)
+    return TemplateSlice(
+        atom_array=atom_array_cropped_template,
+        query_token_positions=query_token_atoms.token_position,
+        template_residue_repeats=repeats,
+    )
 
-    # Skip if still misaligned
-    if residue_starts.shape != repeats.shape:
-        template_slice = None
-    # Add token position annotation to template atom array mapping to the crop
-    else:
-        template_slice = TemplateSlice(
-            atom_array=atom_array_cropped_template,
-            query_token_positions=query_token_atoms_aligned_cropped.token_position,
-            template_residue_repeats=repeats,
-        )
 
-    # Add to list of cropped + aligned template atom arrays for this chain
-    if template_slice is not None:
-        template_slices.append(template_slice)
+def _matches_metadata(
+    candidate: TemplateCandidate,
+    atom_array_template_chain: AtomArray,
+    metadata: "TemplateMetadataIndex",
+    letters: "OneLetterTable",
+) -> bool:
+    """Whether a loaded template chain has the sequence of its metadata record."""
+    record = metadata.get_by_label_chain(candidate.pdb_id, candidate.label_chain_id)
+    if record is None:
+        return False
+    try:
+        sequence = chain_sequence_from_atom_array(atom_array_template_chain, letters)
+    except ChainRuleError:
+        return False
+    return sequence == record.sequence
 
 
 @log_runtime_memory(runtime_dict_key="runtime-template-proc-align", multicall=True)
 def align_template_to_query(
-    sampled_template_data: dict[str, TemplateCacheEntry] | dict[None],
-    template_structures_directory: Path | None,
-    template_structure_array_directory: Path | None,
-    template_file_format: str,
-    ccd: CIFFile | None,
+    sampled: Sequence[TemplateCandidate],
+    template_structure_sources: Sequence[tuple[Path, str]],
+    ccd: CCDLike | None,
+    *,
     atom_array_query_chain: AtomArray,
-    cif_assembly_cache: dict[str, tuple] | None = None,
-) -> list[AtomArray]:
-    """Identifies the subset of atoms in the template that align to the query.
+    cif_assembly_cache: MutableMapping[str, tuple] | None = None,
+    chain_memo: MutableMapping[tuple[str, str], Any] | None = None,
+    chain_cache: "TemplateChainCache | None" = None,
+    metadata: "TemplateMetadataIndex | None" = None,
+    letters: "OneLetterTable | None" = None,
+) -> list[TemplateSlice | None]:
+    """Builds the template slots of a query chain, one per sampled candidate.
+
+    Slot i holds the slice of ``sampled[i]``, or None (an empty slot) if:
+    - no pair of its residue map has its query residue in the chain;
+    - its structure cannot be loaded;
+    - the loaded chain's sequence differs from its metadata record (skipped for
+      directly given CIF files and without ``metadata``);
+    - its residues or tokens do not match the residue map.
+    Empty slots are kept, so slot indices always match the draw.
 
     Args:
-        sampled_template_data (dict[str, TemplateCacheEntry] | dict[None]):
-            The sampled template data per chain given chain.
-        template_structures_directory (Path):
-            The directory where the template structures are stored.
-        template_structure_array_directory (Path):
-            The directory where the preparsed and pre-processed template structure
-            arrays are stored.
-        template_file_format (str):
-            The format of the template structures.
-        ccd (CIFFile | None):
-            Parsed CCD file.
+        sampled (Sequence[TemplateCandidate]):
+            The sampled template candidates of the chain, in slot order.
+        template_structure_sources (Sequence[tuple[Path, str]]):
+            Template structure directories and their formats, probed in order.
+        ccd (CCDLike | None):
+            The CCD; needed to clean chains parsed from structure files.
         atom_array_query_chain (AtomArray):
-            The cropped atom array containing atoms of the current protein chain.).
-        cif_assembly_cache (dict[str, tuple] | None):
-            Optional cache dictionary mapping PDB IDs to (cif_file, atom_array_assembly)
-            tuples. Used to avoid re-parsing the same CIF file when multiple chains from
-            the same structure are needed.
+            The cropped atom array containing atoms of the current protein chain.
+        cif_assembly_cache (MutableMapping[str, tuple] | None):
+            Structure files parsed in this sample, by real path.
+        chain_memo (MutableMapping[tuple, Any] | None):
+            Chains loaded in this sample.
+        chain_cache (TemplateChainCache | None):
+            The per-process template chain cache.
+        metadata (TemplateMetadataIndex | None):
+            The template metadata the candidates were selected with.
+        letters (OneLetterTable | None):
+            The one-letter table of the metadata.
 
     Returns:
-        list[AtomArray]:
-            List of template AtomArrays subset to residues that align to any residue in
-            the query atom array and with added ids indicating which token they map to
-            in the query chain AtomArray.
+        list[TemplateSlice | None]:
+            One slot per sampled candidate.
     """
-    if len(sampled_template_data) == 0:
-        return []
-
-    template_slices = []
-    # Iterate over the k templates
-    for template_pdb_chain_id, template_cache_entry in sampled_template_data.items():
-        # Subset the idx map to template residues that align to the query crop for
-        # training and skip if the template is outside the crop
-        cropped_cache_entry = subset_template_index_map(
-            template_cache_entry, atom_array_query_chain
-        )
-        if cropped_cache_entry is None:
+    slots: list[TemplateSlice | None] = []
+    for candidate in sampled:
+        # Restrict the residue map to the query chain (the crop, in training)
+        candidate_in_crop = subset_template_index_map(candidate, atom_array_query_chain)
+        if candidate_in_crop is None:
+            slots.append(None)
             continue
 
-        # Parse the template structure
-        atom_array_template_chain = parse_template_structure(
-            template_structures_directory,
-            template_structure_array_directory,
-            template_pdb_chain_id,
-            template_file_format,
-            ccd,
-            cif_assembly_cache=cif_assembly_cache,
-            cif_path=cropped_cache_entry.cif_path,
-        )
+        try:
+            atom_array_template_chain = parse_template_structure(
+                candidate_in_crop,
+                template_structure_sources,
+                ccd,
+                cif_assembly_cache=cif_assembly_cache,
+                chain_memo=chain_memo,
+                chain_cache=chain_cache,
+            )
+        except Exception:
+            logger.debug(
+                f"Template structure {candidate.template_id} could not be loaded",
+                exc_info=True,
+            )
+            atom_array_template_chain = None
         if atom_array_template_chain is None:
+            slots.append(None)
             continue
 
-        # Create query token position to template residue ID map
-        map_token_pos_to_template_residues(
-            template_slices,
-            cropped_cache_entry,
-            atom_array_query_chain,
-            atom_array_template_chain,
-        )
+        if (
+            candidate.cif_path is None
+            and metadata is not None
+            and letters is not None
+            and not _matches_metadata(
+                candidate, atom_array_template_chain, metadata, letters
+            )
+        ):
+            logger.debug(
+                f"Template structure {candidate.template_id} differs from its "
+                "metadata record"
+            )
+            slots.append(None)
+            continue
 
-    return template_slices
+        try:
+            template_slice = map_token_pos_to_template_residues(
+                candidate_in_crop, atom_array_query_chain, atom_array_template_chain
+            )
+        except Exception:
+            logger.debug(
+                f"Template {candidate.template_id} could not be paired with the query",
+                exc_info=True,
+            )
+            template_slice = None
+        slots.append(template_slice)
+
+    return slots

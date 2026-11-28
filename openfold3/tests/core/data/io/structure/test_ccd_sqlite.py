@@ -25,9 +25,19 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 from biotite.structure.io.pdbx import CIFBlock, CIFCategory, CIFFile
+from pydantic import ValidationError
 
+from openfold3.core.data.framework.single_datasets.base_of3 import BaseOF3Dataset
+from openfold3.core.data.framework.single_datasets.inference import InferenceDataset
 from openfold3.core.data.io.structure.ccd_sqlite import SQLiteCCD, open_ccd
 from openfold3.core.data.io.structure.cif import parse_mmcif
+from openfold3.core.data.pipelines.preprocessing import template_inference
+from openfold3.core.data.pipelines.preprocessing.template import (
+    TemplatePreprocessorSettings,
+)
+from openfold3.core.data.pipelines.preprocessing.template_inference import (
+    prepare_inference_template_inputs,
+)
 from openfold3.core.data.primitives.caches import sqlite_kv
 from openfold3.core.data.primitives.caches.sqlite_kv import (
     ReadOnlySQLite,
@@ -42,6 +52,14 @@ from openfold3.core.data.resources.ccd_one_letter import (
     UNKNOWN_LETTER,
     component_one_letter,
     letter_table_sha1,
+)
+from openfold3.projects.of3_all_atom.config.dataset_config_components import (
+    TemplateSettings,
+)
+from openfold3.projects.of3_all_atom.config.dataset_configs import (
+    InferenceDatasetConfigKwargs,
+    InferenceJobConfig,
+    TrainingDatasetPaths,
 )
 from openfold3.projects.of3_all_atom.config.inference_query_format import (
     InferenceQuerySet,
@@ -273,6 +291,119 @@ def _query_set() -> InferenceQuerySet:
             }
         }
     )
+
+
+def _template_settings(tmp_path, **kwargs) -> TemplatePreprocessorSettings:
+    return TemplatePreprocessorSettings(
+        output_directory=tmp_path / "template_data", **kwargs
+    )
+
+
+def _training_ccd_file(tmp_path, value):
+    for name in ["alignments", "structures", "reference_molecules"]:
+        (tmp_path / name).mkdir(exist_ok=True)
+    dataset_cache_file = tmp_path / "dataset_cache.json"
+    dataset_cache_file.touch()
+    with warnings.catch_warnings():
+        # No template directory is set
+        warnings.simplefilter("ignore", UserWarning)
+        paths = TrainingDatasetPaths(
+            dataset_cache_file=dataset_cache_file,
+            alignments_directory=tmp_path / "alignments",
+            target_structures_directory=tmp_path / "structures",
+            target_structure_file_format="cif",
+            reference_molecule_directory=tmp_path / "reference_molecules",
+            ccd_file=value,
+        )
+    return paths.ccd_file
+
+
+def _inference_kwargs_ccd_file_path(tmp_path, value):
+    return InferenceDatasetConfigKwargs(ccd_file_path=value).ccd_file_path
+
+
+def _inference_job_ccd_file_path(tmp_path, value):
+    return InferenceJobConfig(
+        query_set=_query_set(),
+        template_preprocessor_settings=_template_settings(tmp_path),
+        ccd_file_path=value,
+    ).ccd_file_path
+
+
+def _template_settings_ccd_file_path(tmp_path, value):
+    return _template_settings(tmp_path, ccd_file_path=value).ccd_file_path
+
+
+CCD_CONFIG_FIELDS = {
+    "TrainingDatasetPaths.ccd_file": _training_ccd_file,
+    "InferenceDatasetConfigKwargs.ccd_file_path": _inference_kwargs_ccd_file_path,
+    "InferenceJobConfig.ccd_file_path": _inference_job_ccd_file_path,
+    "TemplatePreprocessorSettings.ccd_file_path": _template_settings_ccd_file_path,
+}
+
+
+@pytest.mark.parametrize("field", list(CCD_CONFIG_FIELDS))
+def test_ccd_config_field_rejects_a_cif_path(field, tmp_path):
+    cif_path = tmp_path / "components.cif"
+    cif_path.write_text("data_ALA\n")
+    with pytest.raises(ValidationError, match="build_ccd_sqlite.py"):
+        CCD_CONFIG_FIELDS[field](tmp_path, cif_path)
+
+
+class _TrainingDataset(BaseOF3Dataset):
+    """Holds only the CCD attributes of a training dataset."""
+
+    _registered = True
+
+    def __init__(self, ccd_file):
+        self._ccd = None
+        self._ccd_file = ccd_file
+
+
+class TestCCDConsumers:
+    def test_inference_dataset(self, tmp_path, template_ccd_sqlite):
+        dataset = InferenceDataset(
+            InferenceJobConfig(
+                query_set=_query_set(),
+                template_preprocessor_settings=_template_settings(tmp_path),
+                ccd_file_path=template_ccd_sqlite,
+            )
+        )
+        assert isinstance(dataset.ccd, SQLiteCCD)
+        assert dataset.ccd.path == template_ccd_sqlite
+        assert dataset.ccd["ALA"] is not None
+
+    def test_template_inference_preparation(
+        self, monkeypatch, tmp_path, template_ccd_sqlite
+    ):
+        opened = []
+
+        def open_and_record(path):
+            ccd = open_ccd(path)
+            opened.append(ccd)
+            return ccd
+
+        monkeypatch.setattr(template_inference, "open_ccd", open_and_record)
+        prepare_inference_template_inputs(
+            _query_set(),
+            TemplateSettings(),
+            _template_settings(tmp_path, ccd_file_path=template_ccd_sqlite),
+        )
+        assert isinstance(opened[0], SQLiteCCD)
+        assert opened[0].path == template_ccd_sqlite
+
+    def test_training_dataset(self, template_ccd_sqlite):
+        dataset = _TrainingDataset(template_ccd_sqlite)
+        ccd = dataset.ccd
+        assert isinstance(ccd, SQLiteCCD)
+        assert ccd.path == template_ccd_sqlite
+        assert dataset.ccd is ccd
+
+        # The opened CCD keeps the dataset picklable and is reopened after unpickling
+        assert ccd["ALA"] is not None
+        restored = pickle.loads(pickle.dumps(dataset))
+        assert restored.ccd.path == template_ccd_sqlite
+        assert restored.ccd["ALA"] is not None
 
 
 def test_template_cleaning_gives_the_same_output_as_the_cif_file(ccd, excerpt_cif):

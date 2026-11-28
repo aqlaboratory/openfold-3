@@ -33,11 +33,18 @@ import re
 
 STANDARD_AA = "ACDEFGHIKLMNPQRSTVWY"
 
+# OpenFold3 takes at most 4 template CIF files when each is given with its chain
+# ID (explicit CIF-direct mode); the notebook always uses that mode.
+MAX_TEMPLATE_CIFS = 4
+
 # PDB-style template id, e.g. "1BLX_A" -> (entry="1BLX", chain="A").
 _TEMPLATE_ID_RE = re.compile(r"^([0-9A-Za-z]{4,5})_([A-Za-z0-9]+)$")
 
 # One row of an HHsearch .hhr hit table: "  1 1BLX_A ... 99.9  1E-30 ...".
 _HHR_HIT_RE = re.compile(r"\s*\d+\s+(\S+)\s+(\d+\.\d+)\s+(\S+)")
+
+# One value of a CIF loop row: a quoted string or a bare token.
+_CIF_TOKEN_RE = re.compile(r"'[^']*'(?=\s|$)|\"[^\"]*\"(?=\s|$)|\S+")
 
 
 # --------------------------------------------------------------------------- #
@@ -100,6 +107,82 @@ def extract_protein_sequence(cif_text: str, min_std_fraction: float = 0.8) -> st
         if std_count / max(len(seq), 1) > min_std_fraction and len(seq) > len(best):
             best = seq
     return best
+
+
+def polymer_chain_ids(cif_text: str) -> dict[str, str]:
+    """Map the label chain ID of every chain with ``ATOM`` records to its author ID.
+
+    Reads the ``_atom_site`` loop of a CIF. OpenFold3 names template chains by
+    their label chain ID (``label_asym_id``), which can differ from the author
+    chain ID (``auth_asym_id``) found in PDB-style template ids.
+    """
+    lines = cif_text.splitlines()
+    row = next(
+        (i for i, line in enumerate(lines) if line.startswith("_atom_site.")), None
+    )
+    if row is None:
+        return {}
+
+    columns = []
+    while row < len(lines) and lines[row].startswith("_atom_site."):
+        columns.append(lines[row].split()[0][len("_atom_site.") :])
+        row += 1
+    if "group_PDB" not in columns or "label_asym_id" not in columns:
+        return {}
+    group_col = columns.index("group_PDB")
+    label_col = columns.index("label_asym_id")
+    auth_col = columns.index("auth_asym_id") if "auth_asym_id" in columns else None
+
+    chains: dict[str, str] = {}
+    for line in lines[row:]:
+        if line.startswith(("_", "#", "loop_", "data_")):
+            break
+        values = _CIF_TOKEN_RE.findall(line)
+        if len(values) != len(columns) or values[group_col] != "ATOM":
+            continue
+        label = values[label_col]
+        if label not in chains:
+            chains[label] = label if auth_col is None else values[auth_col]
+    return chains
+
+
+def resolve_label_chain_id(chain: str, chains: dict[str, str]) -> str | None:
+    """Return the label chain ID that a template id's chain refers to.
+
+    ``chains`` is the output of :func:`polymer_chain_ids`. Template ids name PDB
+    (author) chains, so the single label chain with that author chain ID is
+    returned; failing that, a chain that is itself a label chain ID is returned as
+    is. ``None`` if the chain is missing.
+    """
+    labels = [label for label, auth in chains.items() if auth == chain]
+    if len(labels) == 1:
+        return labels[0]
+    return chain if chain in chains else None
+
+
+def take_templates(
+    ordered_candidates,
+    chains_of,
+    max_templates: int = MAX_TEMPLATE_CIFS,
+) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """Take the first ``max_templates`` candidates whose chain is in their CIF.
+
+    ``ordered_candidates`` are ``(template_id, cif_path, chain)`` triples, best
+    first; ``chains_of(cif_path)`` returns the :func:`polymer_chain_ids` of a CIF.
+    Returns the selected triples, with the chain replaced by its label chain ID,
+    and the ids of the candidates skipped on the way.
+    """
+    selected: list[tuple[str, str, str]] = []
+    skipped: list[str] = []
+    for tid, cif_path, chain in ordered_candidates:
+        if len(selected) >= max_templates:
+            break
+        label = resolve_label_chain_id(chain, chains_of(cif_path))
+        if label is None:
+            skipped.append(tid)
+            continue
+        selected.append((tid, cif_path, label))
+    return selected, skipped
 
 
 def kmer_set(seq: str, k: int = 4) -> set[str]:
@@ -198,12 +281,10 @@ def build_query_dict(
 
 def build_runner_yaml(
     use_low_mem: bool = False,
-    cif_direct_min_score: float = 0.05,
     structure_format: str = "pdb",
 ) -> str:
-    """Render the ``runner.yml`` text: PDB output, permissive CIF-direct score,
-    Triton (not DeepSpeed) evoformer attention, and the ``low_mem`` preset when
-    requested."""
+    """Render the ``runner.yml`` text: PDB output, Triton (not DeepSpeed)
+    evoformer attention, and the ``low_mem`` preset when requested."""
     presets = ["predict"]
     if use_low_mem:
         presets.append("low_mem")
@@ -211,8 +292,6 @@ def build_runner_yaml(
     text = (
         "output_writer_settings:\n"
         f"  structure_format: {structure_format}\n"
-        "template_preprocessor_settings:\n"
-        f"  cif_direct_min_score: {cif_direct_min_score}\n"
         "model_update:\n"
         "  presets:\n"
     )
@@ -304,6 +383,15 @@ def collapse_pae(pae):
 # --------------------------------------------------------------------------- #
 # Thin file-I/O wrappers (convenience for the notebook; not unit-tested)
 # --------------------------------------------------------------------------- #
+def read_cif_polymer_chain_ids(path) -> dict[str, str]:
+    """Read a CIF file and return its :func:`polymer_chain_ids`."""
+    try:
+        text = pathlib.Path(path).read_text(errors="ignore")
+    except OSError:
+        return {}
+    return polymer_chain_ids(text)
+
+
 def read_cif_sequence(path, min_std_fraction: float = 0.8) -> str:
     """Read a CIF file and return its longest canonical protein sequence."""
     try:

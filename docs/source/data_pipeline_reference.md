@@ -159,20 +159,46 @@ Script: [scripts/data_preprocessing/create_pdb_validation_dataset_cache.py](http
 Output: **validation_cache.json\***
 
 ## 4. Templates
-### 4.1 Template Structure Preprocessing
 
-We preparse the raw potential template structures (typically the full PDB) into npz files for efficient DataLoader access.
+Templates are selected from the raw template alignments while samples are loaded, so the dataset caches carry no template information and there is no per-dataset template preprocessing. Training reads three template inputs, all built once from the same mmCIF mirror and shared by every dataset: the template structure arrays, the template metadata index and, for the PDB datasets, the PDB alignment store. The monomer distillation datasets read their template alignments directly.
 
-Script: [scripts/data_preprocessing/preprocess_template_structures_of3.py](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/preprocess_template_structures_of3.py)
+The template alignments must be hmmsearch/hmmalign output against `pdb_seqres.txt`; see {ref}`Template Alignment File Format <11-template-aligment-file-format>` for the format.
 
-Output: individual **NPZ files\*** for each chain in the template pool:
+(data-pipeline-template-data)=
+### 4.1 Template Data
+
+The three commands below are run in this order. Every output path must not exist yet: the builders never overwrite, so build to a new path, check it, and point the configs at it. The input directories are only read.
+
+**1. CCD SQLite.** The Chemical Component Dictionary in a SQLite file, built from the `components.cif` matching the mirror. It also stores the one-letter code of each component, which template sequences are built with.
+
+Script: [scripts/data_preprocessing/build_ccd_sqlite.py](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/build_ccd_sqlite.py)
+
+```bash
+python scripts/data_preprocessing/build_ccd_sqlite.py \
+    --components-cif components.cif \
+    --source-date 2026-10-15 \
+    --output-path components.2026-10-15.sqlite
+```
+
+**2. Template structure arrays and metadata index.** One pass over a flat mmCIF mirror (`<pdb_id>.cif` files, with lowercase PDB IDs): each entry is parsed and cleaned once, its protein chains are written as structure arrays, and the metadata index gets one record per protein chain with its release date, author and label chain IDs, full sequence and resolved residues. Both outputs are moved into place only if no release date is later than `--snapshot-date`, the date the mirror was copied. The snapshot date must appear in the index's file name.
+
+Script: [scripts/data_preprocessing/build_template_metadata.py](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/build_template_metadata.py)
+
+```bash
+python scripts/data_preprocessing/build_template_metadata.py \
+    --mmcif-directory pdb_mmcif/ \
+    --snapshot-date 2026-10-15 \
+    --ccd-file components.2026-10-15.sqlite \
+    --structure-array-directory template_structure_arrays/ \
+    --output-path template_metadata.2026-10-15.sqlite
+```
+
+Output: **template_metadata.2026-10-15.sqlite\*** and the **structure arrays\***:
 
 ```
 template_structure_arrays/
 ├── 101m
 │   ├── 101m_A.npz
-│   ├── 101m_B.npz
-│   ├── 101m_C.npz
 │   └── chain_id_to_moltype.npz
 ├── 102l
 │   ├── 102l_A.npz
@@ -180,56 +206,40 @@ template_structure_arrays/
 ├── ...
 ```
 
-Every chain of the requested molecule types is written, whether or not it is ever a template hit, so the directory can be reused for any dataset. `chain_id_to_moltype.npz` maps each written chain to its molecule type; template precache creation reads it and skips entries without one, so keep it with the arrays.
+The arrays are named by label chain ID.
 
-### 4.2 Template Cache
-As the final step, template alignments are preprocessed per dataset (training and validation separately). This creates NPZ files storing template ranks, release dates, and residue-token correspondences, and adds the list of template IDs to the respective dataset cache.
+**3. PDB alignment store.** The template alignments of all PDB alignment representatives, `<alignment_representative_id>/hmm_output.sto` below one directory, in one SQLite file. Empty alignments are recorded as such, and representatives without the file get no entry.
 
-Script: [scripts/data_preprocessing/preprocess_template_alignments_new_of3.py](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/preprocess_template_alignments_new_of3.py)
+Script: [scripts/data_preprocessing/convert_template_alignments.py](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/convert_template_alignments.py)
 
-Inputs:
-- The dataset cache from step 3 (`training_cache.json` or the validation cache).
-- Template alignments: one `<rep_id>/colabfold_template.m8` per alignment representative, where `<rep_id>` is the chain's `alignment_representative_id` in the dataset cache. Template IDs must use label chain IDs (`<pdb_id>_<label_asym_id>`). ColabFold names its hits by author chain ID, which `align-msa-server` remaps to label chain IDs when it writes this layout.
-- The representatives FASTA, in the format of the {ref}`MSA representatives file <msa-representatives-file>`.
-- The template structures, and optionally the structure arrays from step 4.1.
-
-Example:
-
-```
-python scripts/data_preprocessing/preprocess_template_alignments_new_of3.py \
-    --input_set_path training_cache.json \
-    --output_directory train_template_data \
-    --input_set_type train \
-    --runner_yaml template_preprocessing.yml
+```bash
+python scripts/data_preprocessing/convert_template_alignments.py \
+    --alignment-root pdb_template_alignments/ \
+    --filename hmm_output.sto \
+    --out pdb_template_alignments.sqlite
 ```
 
-with `template_preprocessing.yml`:
+Output: **pdb_template_alignments.sqlite\***
 
-```
-template_preprocessor_settings:
-  structure_directory: <path/to/template/structures>
-  structure_array_directory: <path/to/template_structure_arrays>
-  template_alignment_directory: <path/to/template_alignments>
-  alignment_representatives_fasta: <path/to/MSA_representatives.fasta>
-  min_release_date_diff: 60
-  fetch_missing_structures: false
-  preparse_structures: true
-  n_processes: 16
-```
+The monomer distillation sets need no store: their datasets read `<alignment_representative_id>/hmm_output.sto.zst` (or `hmm_output.sto`) from the alignment directory directly. Training does not read ColabFold `.m8` hit tables; compute template alignments with hmmsearch/hmmalign instead.
 
-`structure_array_directory` points at the arrays from step 4.1; with `preparse_structures: true`, any hit structures missing from it are preparsed into it. Without it, structure arrays are written to `<output_directory>/template_structure_arrays`. Template release dates are filtered per structure: a template must be released at least `min_release_date_diff` days before the structure it is used for.
+In training, the alignments in the store and those of the monomer datasets follow two rules. The first row of each alignment must be the query; an alignment without a query row is an `alignment_error` and gives its chains no templates. An empty alignment (one whose content, after decompression, is empty or whitespace only) means no hits only if an `EMPTY_TEMPLATE_OK` file is next to it; without the marker it is an `alignment_error`.
 
-Output: everything goes to `--output_directory`; `output_directory`, `cache_directory` and `log_directory` in the YAML are ignored.
+### 4.2 Training Configuration
 
-```
-train_template_data/
-├── training_cache.json                   # input dataset cache, with template IDs added
-├── template_preprocessor_settings.json   # settings used for this run
-├── template_cache/
-│   ├── 102l_A.npz
-│   ├── 103l_A.npz
-│   ├── ...
-└── template_structure_arrays/            # unless structure_array_directory is given
+Set the template fields of each dataset in `dataset_paths` (see {ref}`Training Dataset Paths <full-ref-training-dataset-paths>`):
+
+```yaml
+dataset_paths:
+  weighted-pdb:
+    # ...
+    template_alignment_db_path: pdb_template_alignments.sqlite
+    template_metadata_path: template_metadata.2026-10-15.sqlite
+    template_structure_array_directory: template_structure_arrays/
+    template_structures_directory: null
+    template_file_format: npz
 ```
 
-The updated `training_cache.json` is the final input to the training script; set the dataset's `template_cache_directory` to `train_template_data/template_cache` and `template_structure_array_directory` to the structure arrays (see {doc}`training <training>`). Representatives without a template alignment get no templates, and are listed in a warning; if none of the dataset cache's representatives has one, the script fails, since the alignments do not belong to the dataset cache.
+Monomer datasets set `template_alignment_directory` instead of `template_alignment_db_path`. Instead of the arrays, templates can be read from the mmCIF mirror itself (`template_structures_directory` with `template_file_format: cif` and the CCD SQLite as `ccd_file`), which is slower. The removed `template_cache_directory` is an error if present, and dataset caches no longer need template IDs. The template alignment preprocessing script `preprocess_template_alignments_new_of3.py` was removed with the template cache.
+
+The single-pass builder replaces the separate structure preprocessing for training. [scripts/data_preprocessing/preprocess_template_structures_of3.py](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/preprocess_template_structures_of3.py) still writes structure arrays in the same layout from any directory of template structures, for inference (see {doc}`template_how_to`); those arrays have no metadata index.

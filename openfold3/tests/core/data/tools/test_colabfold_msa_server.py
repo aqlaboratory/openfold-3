@@ -684,11 +684,6 @@ class TestColabFoldQueryRunner:
                     f"{chain.chain_ids} of query {query_name} when template file "
                     f"is empty, but got {chain.template_alignment_file_path}"
                 )
-                assert chain.template_entry_chain_ids is None, (
-                    f"Expected template_entry_chain_ids to be None for chain "
-                    f"{chain.chain_ids} of query {query_name} when template file"
-                    f"is empty, but got {chain.template_entry_chain_ids}"
-                )
 
     @patch(_MOCK_QUERY_TARGET)
     def test_preprocess_rejects_an_existing_workspace(self, mock_query, tmp_path):

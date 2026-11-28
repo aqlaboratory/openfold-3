@@ -66,7 +66,12 @@ from openfold3.core.data.framework.stochastic_sampler_dataset import (
     OF3DistributedSampler,
     SamplerDataset,
 )
-from openfold3.core.data.pipelines.preprocessing.template import TemplatePreprocessor
+from openfold3.core.data.pipelines.preprocessing.template_inference import (
+    prepare_inference_template_inputs,
+)
+from openfold3.core.data.pipelines.sample_processing.template_candidates import (
+    check_single_template_structure_mode,
+)
 from openfold3.core.data.tools.colabfold_msa_server import (
     MsaComputationSettings,
     augment_main_msa_with_query_sequence,
@@ -267,6 +272,8 @@ class DataModule(pl.LightningDataModule):
 
         # Parse datasets
         self.multi_dataset_config = self.parse_data_config(data_module_config.datasets)
+        # All training datasets read template structures the same way
+        check_single_template_structure_mode(self.multi_dataset_config.configs)
         self._initialize_next_dataset_indices()
 
     def _initialize_next_dataset_indices(self):
@@ -715,13 +722,13 @@ class InferenceDataModule(DataModule):
             )
 
         if self.use_templates:
-            logger.info("Running template preprocessing...")
-            template_preprocessor = TemplatePreprocessor(
-                input_set=self.inference_config.query_set,
-                config=self.inference_config.template_preprocessor_settings,
+            logger.info("Preparing template inputs...")
+            prepare_inference_template_inputs(
+                query_set=self.inference_config.query_set,
+                template=self.inference_config.template,
+                tps=self.inference_config.template_preprocessor_settings,
             )
-            template_preprocessor()
-            logger.info("Template preprocessing complete!")
+            logger.info("Template inputs prepared!")
 
     def setup(self, stage: str | None = None) -> None:
         """Broadcast updated query and template settings to all ranks."""

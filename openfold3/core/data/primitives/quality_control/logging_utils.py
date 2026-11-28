@@ -15,8 +15,6 @@
 """Treadmill logging utilities."""
 
 import contextvars
-import logging
-import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -189,7 +187,7 @@ runtime-create-all-features
                 runtime-msa-feat-precursor-map (* per chain)
     runtime-create-template-features
         runtime-template-proc
-            runtime-template-proc-sample (* per chain)
+            runtime-template-proc-sample (* per entity)
             runtime-template-proc-align (* per chain)
                 runtime-template-proc-align-parse (* per chain per template)
                     runtime-parse-mmcif (* per chain per template, **)
@@ -539,33 +537,3 @@ def decode_interface(interface_string: str) -> tuple[np.ndarray, np.ndarray]:
     chain_residues = np.column_stack((residues, chains.reshape(-1, 2)))
 
     return chain_residues[:, :2], chain_residues[:, 2:]
-
-
-def configure_template_logger(
-    log_level: str, log_to_file: bool, log_to_console: bool, log_dir: Path
-) -> logging.Logger:
-    logger = logging.getLogger()
-    numeric_level = getattr(logging, log_level.upper())
-    logger.setLevel(numeric_level)
-
-    formatter = logging.Formatter(
-        "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-    )
-
-    # Clear any existing handlers
-    if logger.hasHandlers():
-        logger.handlers.clear()
-
-    if log_to_console:
-        console_handler = logging.StreamHandler()
-        console_handler.setFormatter(formatter)
-        logger.addHandler(console_handler)
-    if log_to_file:
-        pid = os.getpid()
-        file_handler = logging.FileHandler(log_dir / Path(f"process_{pid}.log"))
-        file_handler.setFormatter(formatter)
-        logger.addHandler(file_handler)
-
-    logger.propagate = False
-
-    return logger
