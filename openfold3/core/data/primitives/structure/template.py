@@ -17,7 +17,7 @@
 import dataclasses
 import logging
 import pickle as pkl
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +48,56 @@ from openfold3.core.data.resources.residues import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+@dataclasses.dataclass(frozen=True, slots=True, eq=False)
+class TemplateCandidate:
+    """A template chain selected for a query chain, with its residue map.
+
+    Produced by the template hit filter from one alignment row, or by CIF-direct from
+    a user-supplied structure file. Several candidates can share a ``template_id``
+    (one per domain row of the same chain); ``uid`` is unique within a candidate
+    list. ``template_id`` is never parsed back into its parts.
+
+    Attributes:
+        template_id (str):
+            ``f"{pdb_id}_{label_chain_id}"``, the stem of the chain's structure array.
+            CIF-direct: ``f"{cif_stem}_{label_chain_id}"``.
+        pdb_id (str):
+            PDB ID of the template entry; CIF-direct: the CIF file stem.
+        auth_chain_id (str):
+            Author chain ID (``""`` for CIF-direct).
+        label_chain_id (str):
+            Label chain ID.
+        row_index (int):
+            1-based position of the hit row in its alignment; CIF-direct: 1-based
+            position of the file in the query's template CIF paths.
+        release_date (date | None):
+            Release date of the template entry; None only for CIF-direct.
+        idx_map (np.ndarray):
+            Read-only ``(n, 2)`` int64 array, ``n >= 1``, of 1-based ``(query residue
+            ID, template residue ID)`` pairs, strictly increasing in both columns.
+        hit_name (str):
+            Name of the hit row (CIF-direct: ``"<file name>:<label chain>"``); for
+            logs only.
+        cif_path (Path | None):
+            The structure file of a CIF-direct candidate.
+    """
+
+    template_id: str
+    pdb_id: str
+    auth_chain_id: str
+    label_chain_id: str
+    row_index: int
+    release_date: date | None
+    idx_map: np.ndarray
+    hit_name: str = ""
+    cif_path: Path | None = None
+
+    @property
+    def uid(self) -> str:
+        """Unique key of the candidate within its list."""
+        return f"{self.template_id}#{self.row_index}"
 
 
 @dataclasses.dataclass(frozen=True)

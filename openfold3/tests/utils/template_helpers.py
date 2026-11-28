@@ -33,14 +33,25 @@ from datetime import date
 from pathlib import Path
 
 import numpy as np
+from biotite.structure import AtomArray
 from biotite.structure.io.pdbx import CIFFile
 
+from openfold3.core.data.io.sequence.template_alignment.base import (
+    AlignmentSource,
+    HitRow,
+    QueryRow,
+    row_defect,
+)
 from openfold3.core.data.io.structure.template_metadata import (
+    DictTemplateMetadataIndex,
     TemplateChainMetadata,
     TemplateMetadataInfo,
     write_template_metadata_sqlite,
 )
-from openfold3.core.data.primitives.structure.template import TemplateCacheEntry
+from openfold3.core.data.primitives.structure.template import (
+    TemplateCacheEntry,
+    TemplateCandidate,
+)
 from openfold3.core.data.resources.ccd_one_letter import (
     letter_table_sha1 as compute_letter_table_sha1,
 )
@@ -48,6 +59,39 @@ from openfold3.core.data.resources.residues import (
     PROTEIN_RESTYPE_1TO3,
     MoleculeType,
 )
+
+
+def make_template_candidate(
+    idx_map,
+    *,
+    pdb_id: str = "1foo",
+    label_chain_id: str = "A",
+    auth_chain_id: str | None = None,
+    row_index: int = 1,
+    release_date: date | None = date(2000, 1, 1),
+    template_id: str | None = None,
+    hit_name: str = "",
+    cif_path: Path | None = None,
+) -> TemplateCandidate:
+    """A TemplateCandidate from a 1-based (query, template) residue map.
+
+    ``template_id`` defaults to ``f"{pdb_id}_{label_chain_id}"`` and
+    ``auth_chain_id`` to the label chain ID.
+    """
+    idx_map = np.ascontiguousarray(idx_map, dtype=np.int64).reshape(-1, 2)
+    idx_map.setflags(write=False)
+    return TemplateCandidate(
+        template_id=template_id or f"{pdb_id}_{label_chain_id}",
+        pdb_id=pdb_id,
+        auth_chain_id=label_chain_id if auth_chain_id is None else auth_chain_id,
+        label_chain_id=label_chain_id,
+        row_index=row_index,
+        release_date=release_date,
+        idx_map=idx_map,
+        hit_name=hit_name,
+        cif_path=cif_path,
+    )
+
 
 # ---------------------------------------------------------------------------
 # Template alignments
@@ -663,6 +707,171 @@ def write_synthetic_mmcif(
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n")
     return path
+
+
+# ---------------------------------------------------------------------------
+# Template hit filter: in-memory alignments
+# ---------------------------------------------------------------------------
+
+
+def make_hit_row(
+    row_index: int,
+    name: str,
+    aligned: str | bytes,
+    description: str | None = None,
+    *,
+    n_match_columns: int | None = None,
+    defect=None,
+) -> HitRow:
+    """A hit row in A3M form.
+
+    ``description`` defaults to ``"mol:protein length:<end>"`` (from the name's span,
+    or the residue count). With ``n_match_columns`` the defect is computed as a
+    reader would.
+    """
+    aligned = aligned.encode("ascii") if isinstance(aligned, str) else aligned
+    if description is None:
+        tail = name.rsplit("-", 1)[-1]
+        length = int(tail) if tail.isdigit() else len(aligned.replace(b"-", b""))
+        description = f"mol:protein length:{length}"
+    if defect is None and n_match_columns is not None:
+        defect = row_defect(aligned, n_match_columns)
+    return HitRow(
+        row_index=row_index,
+        name=name,
+        description=description,
+        aligned=aligned,
+        defect=defect,
+    )
+
+
+class InMemoryAlignmentReader:
+    """An alignment reader over a list of hit rows (the ``AlignmentReader`` protocol).
+
+    Records the size of every ``read`` call in ``read_calls``. The match column count
+    is the query's, or ``n_match_columns`` once a row has been read when there is no
+    query.
+    """
+
+    def __init__(
+        self,
+        rows: Sequence[HitRow],
+        *,
+        query: QueryRow | None = None,
+        n_match_columns: int | None = None,
+        path: Path = Path("in_memory.a3m"),
+    ) -> None:
+        self.rows = list(rows)
+        self._query = query
+        self._n_match_columns = (
+            query.n_match_columns if query is not None else n_match_columns
+        )
+        self.source = AlignmentSource("file", Path(path), None, len(self.rows))
+        self.read_calls: list[int] = []
+        self.rows_consumed = 0
+        self.exhausted = False
+        self.truncated_at: int | None = None
+
+    @property
+    def query(self) -> QueryRow | None:
+        return self._query
+
+    @property
+    def n_match_columns(self) -> int | None:
+        if self._query is None and self.rows_consumed == 0:
+            return None
+        return self._n_match_columns
+
+    def read(self, n: int) -> list[HitRow]:
+        self.read_calls.append(n)
+        batch = self.rows[self.rows_consumed : self.rows_consumed + n]
+        self.rows_consumed += len(batch)
+        if len(batch) < n:
+            self.exhausted = True
+        return batch
+
+
+def in_memory_reader(
+    rows: Sequence[HitRow], query: str | None, **kwargs
+) -> InMemoryAlignmentReader:
+    """An in-memory reader with a query row of sequence ``query`` (None: no query
+    row)."""
+    query_row = None if query is None else QueryRow("query", query.upper(), len(query))
+    return InMemoryAlignmentReader(rows, query=query_row, **kwargs)
+
+
+def metadata_index(
+    records: Iterable[TemplateChainMetadata],
+) -> DictTemplateMetadataIndex:
+    """An in-memory template metadata index of ``records``."""
+    return DictTemplateMetadataIndex(
+        records,
+        info=TemplateMetadataInfo(letter_table_sha1=None),
+        letters=STANDARD_LETTERS,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Query atom arrays, template structures and their alignments
+# ---------------------------------------------------------------------------
+
+_QUERY_ATOMS = ("N", "CA", "C", "CB")
+
+
+def make_query_atom_array(
+    chains: Mapping[str, str],
+    *,
+    res_ids: Mapping[str, Sequence[int]] | None = None,
+    atomized: Iterable[tuple[str, int]] = (),
+    molecule_types: Mapping[str, MoleculeType] | None = None,
+) -> AtomArray:
+    """A tokenized query atom array of protein chains (N, CA, C, CB per residue).
+
+    Args:
+        chains: chain ID -> one-letter sequence (in token order).
+        res_ids: chain ID -> residue IDs (default 1..N).
+        atomized: ``(chain ID, residue ID)`` of residues tokenized per atom.
+        molecule_types: chain ID -> molecule type (default protein).
+    """
+    rows = []
+    token = 0
+    for chain_id, sequence in chains.items():
+        ids = (res_ids or {}).get(chain_id) or range(1, len(sequence) + 1)
+        moltype = (molecule_types or {}).get(chain_id, MoleculeType.PROTEIN)
+        for res_id, letter in zip(ids, sequence, strict=True):
+            per_atom = (chain_id, res_id) in set(atomized)
+            for i, atom_name in enumerate(_QUERY_ATOMS):
+                if per_atom and i > 0:
+                    token += 1
+                rows.append(
+                    (
+                        chain_id,
+                        res_id,
+                        PROTEIN_RESTYPE_1TO3[letter],
+                        atom_name,
+                        token,
+                        moltype,
+                    )
+                )
+            token += 1
+    atom_array: AtomArray = AtomArray(len(rows))
+    atom_array.chain_id[:] = [r[0] for r in rows]
+    atom_array.res_id[:] = [r[1] for r in rows]
+    atom_array.res_name[:] = [r[2] for r in rows]
+    atom_array.atom_name[:] = [r[3] for r in rows]
+    atom_array.element[:] = [r[3][0] for r in rows]
+    atom_array.coord = np.arange(len(rows) * 3, dtype=float).reshape(-1, 3)
+    token_ids = np.array([r[4] for r in rows])
+    atom_array.set_annotation("token_id", token_ids)
+    _, positions = np.unique(token_ids, return_inverse=True)
+    atom_array.set_annotation("token_position", positions)
+    atom_array.set_annotation("molecule_type_id", np.array([int(r[5]) for r in rows]))
+    return atom_array
+
+
+#: Query of the training template fixture and its templates: each template is the
+#: query with a few substitutions, so none is a subsequence of the query
+TRAINING_QUERY = "MKTAYIAKQRGSLEVFHNWPDCAKTIRGLV"
 
 
 # Helpers of the per-chain template cache format, used by the old pipeline's tests
