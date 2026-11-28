@@ -78,10 +78,6 @@ MEM_PROFILED_FUNC_KEYS = contextvars.ContextVar(
     "MEM_PROFILED_FUNC_KEYS",
     default=[],  # noqa: B039
 )
-# Template preprocessing context variables
-TEMPLATE_PROCESS_LOGGER = contextvars.ContextVar(
-    "TEMPLATE_PROCESS_LOGGER", default=None
-)
 # Mapping of function names to their respective runtime logging functions
 # IMPORTANT NOTE: this variable needs to be updated if the set of functions for which
 # runtimes need to be logged changes
