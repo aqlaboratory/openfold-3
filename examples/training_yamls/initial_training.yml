@@ -54,6 +54,9 @@ dataset_configs:
         template:
           n_templates: 4
           take_top_k: false
+          # max_hits: 20                     # pool of the random draw of up to n_templates
+          # min_release_date_diff_days: 60   # WeightedPDB default
+          # filter: {min_resolved_fraction: 0.1}
         crop:
           token_crop:
             enabled: true
@@ -173,6 +176,11 @@ dataset_configs:
           token_crop:
             enabled: false
 
+# Template data (docs/source/data_pipeline_reference.md, section Template Data):
+# - CCD SQLite: scripts/data_preprocessing/build_ccd_sqlite.py
+# - template metadata index and template structure arrays:
+#   scripts/data_preprocessing/build_template_metadata.py
+# - PDB alignment store: scripts/data_preprocessing/convert_template_alignments.py
 dataset_paths:
   weighted-pdb:
     alignments_directory: none
@@ -182,8 +190,9 @@ dataset_paths:
     target_structures_directory: /shared/openfold3/pdb_training_set/preprocessed_pdb_data/standard/structure_files
     target_structure_file_format: npz
     reference_molecule_directory: /shared/openfold3/pdb_training_set/preprocessed_pdb_data/standard/reference_mols
-    template_cache_directory: /shared/openfold3/pdb_training_set/templates/train_template_cache
-    template_structure_array_directory: /shared/openfold3/pdb_training_set/templates/template_structure_arrays
+    template_alignment_db_path: /shared/openfold3/template_data/pdb_template_alignments.sqlite  # convert_template_alignments.py
+    template_metadata_path: /shared/openfold3/template_data/template_metadata.<snapshot_date>.sqlite  # build_template_metadata.py
+    template_structure_array_directory: /shared/openfold3/template_data/template_structure_arrays  # build_template_metadata.py
     template_structures_directory: none
     template_file_format: npz
     ccd_file: null
@@ -196,8 +205,9 @@ dataset_paths:
     target_structure_file_format: npz
     dataset_cache_file: /shared/openfold3/monomer_distillation_sets_v2/long_monomers/long_monomer_lmdb_2025_12_09_13mss_regen_with_templates
     reference_molecule_directory: /shared/openfold3/monomer_distillation_sets_v2/shared/reference_mols
-    template_cache_directory: /shared/openfold3/monomer_distillation_sets_v2/long_monomers/preprocessed
-    template_structure_array_directory: /shared/openfold3/pdb_training_set/templates/template_structure_arrays
+    template_alignment_directory: /shared/openfold3/monomer_distillation_sets_v2/long_monomers/alignments  # <rep_id>/hmm_output.sto.zst
+    template_metadata_path: /shared/openfold3/template_data/template_metadata.<snapshot_date>.sqlite  # one index for all datasets
+    template_structure_array_directory: /shared/openfold3/template_data/template_structure_arrays  # build_template_metadata.py
     template_structures_directory: null
     template_file_format: npz
     ccd_file: null
@@ -211,8 +221,9 @@ dataset_paths:
     target_structure_file_format: npz
     dataset_cache_file: /shared/openfold3/monomer_distillation_sets_v2/short_monomers/short_monomer_cache_2025_11_25_with_templates.json
     reference_molecule_directory: /shared/openfold3/monomer_distillation_sets_v2/shared/reference_mols
-    template_cache_directory: /shared/openfold3/monomer_distillation_sets_v2/short_monomers/preprocessed
-    template_structure_array_directory: /shared/openfold3/pdb_training_set/templates/template_structure_arrays
+    template_alignment_directory: /shared/openfold3/monomer_distillation_sets_v2/short_monomers/alignments  # <rep_id>/hmm_output.sto.zst
+    template_metadata_path: /shared/openfold3/template_data/template_metadata.<snapshot_date>.sqlite  # one index for all datasets
+    template_structure_array_directory: /shared/openfold3/template_data/template_structure_arrays  # build_template_metadata.py
     template_structures_directory: null
     template_file_format: npz
     ccd_file: null
@@ -226,8 +237,9 @@ dataset_paths:
     target_structures_directory: /shared/openfold3/pdb_training_set/preprocessed_pdb_data/disordered/structure_files
     target_structure_file_format: npz
     reference_molecule_directory: /shared/openfold3/pdb_training_set/preprocessed_pdb_data/standard/reference_mols
-    template_cache_directory: /shared/openfold3/pdb_training_set/templates/train_template_cache
-    template_structure_array_directory: /shared/openfold3/pdb_training_set/templates/template_structure_arrays
+    template_alignment_db_path: /shared/openfold3/template_data/pdb_template_alignments.sqlite  # convert_template_alignments.py
+    template_metadata_path: /shared/openfold3/template_data/template_metadata.<snapshot_date>.sqlite  # build_template_metadata.py
+    template_structure_array_directory: /shared/openfold3/template_data/template_structure_arrays  # build_template_metadata.py
     template_structures_directory: none
     template_file_format: npz
     ccd_file: null
@@ -253,8 +265,9 @@ dataset_paths:
     target_structures_directory: /shared/openfold3/pdb_training_set/preprocessed_pdb_data/standard/structure_files
     target_structure_file_format: npz
     reference_molecule_directory: /shared/openfold3/pdb_training_set/preprocessed_pdb_data/standard/reference_mols
-    template_cache_directory: /shared/openfold3/pdb_training_set/templates/val_template_cache
-    template_structure_array_directory: /shared/openfold3/pdb_training_set/templates/template_structure_arrays
+    template_alignment_db_path: /shared/openfold3/template_data/pdb_template_alignments.sqlite  # convert_template_alignments.py
+    template_metadata_path: /shared/openfold3/template_data/template_metadata.<snapshot_date>.sqlite  # build_template_metadata.py
+    template_structure_array_directory: /shared/openfold3/template_data/template_structure_arrays  # build_template_metadata.py
     template_structures_directory: none
     template_file_format: npz
     ccd_file: null

@@ -17,10 +17,10 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, TypeAlias, TypeVar
+from typing import Any, Literal, TypeAlias, TypeVar
 
 import lmdb
 
@@ -41,6 +41,40 @@ V = TypeVar("V")
 # The mapping is populated anytime a new DataCache class is defined and registered with
 # the register_datacache decorator.
 DATASET_CACHE_CLASS_REGISTRY = {}
+
+# Cache fields the format does not declare, dropped on read so older caches still load
+# (listed explicitly, so a misspelled field still fails loudly)
+# NOTE: JSON only -- LMDB stores pickled dataclasses, so a retired field survives there
+# as a plain attribute until the cache is rebuilt
+RETIRED_CACHE_FIELDS = frozenset(
+    {
+        # A stored count goes stale as soon as a cache is subsetted or filtered
+        "cluster_size",
+    }
+)
+
+# Cache fields the data pipeline no longer reads: older caches that carry them still
+# load, but new caches (JSON or LMDB) never contain them
+UNWRITTEN_CACHE_FIELDS = frozenset({"template_ids"})
+
+
+def drop_retired_fields(data: dict) -> dict:
+    """Strips fields the cache format has retired.
+
+    Args:
+        data:
+            Per-chain or per-interface data read from a cache.
+
+    Returns:
+        The same data without any retired field.
+    """
+    return {k: v for k, v in data.items() if k not in RETIRED_CACHE_FIELDS}
+
+
+def _getstate_without_unwritten_fields(self: object) -> dict[str, Any]:
+    """``__getstate__`` of chain dataclasses, for pickled LMDB caches and copies;
+    the dropped fields read their class default (None) afterwards."""
+    return {k: v for k, v in self.__dict__.items() if k not in UNWRITTEN_CACHE_FIELDS}
 
 
 # TODO: Could make post-init check that this is set
@@ -730,7 +764,10 @@ class PDBChainData(DatasetChainData):
     molecule_type: str  # TODO: This should be parsed as a MoleculeType
     reference_mol_id: str | None  # only set for ligands
     alignment_representative_id: str | None  # not set for ligands and DNA
-    template_ids: list[str] | None  # only set for proteins
+    # Not read and never written; kept so that older caches still load
+    template_ids: list[str] | None = field(default=None, kw_only=True)
+
+    __getstate__ = _getstate_without_unwritten_fields
 
 
 # CLUSTERED DATASET FORMAT (e.g. PDB-weighted)
@@ -784,8 +821,11 @@ class ProteinMonomerChainData:
     """Chain-wise data for protein monomers."""
 
     alignment_representative_id: str | None
-    template_ids: list[str] | None
+    # Not read and never written; kept so that older caches still load
+    template_ids: list[str] | None = field(default=None, kw_only=True)
     index: int
+
+    __getstate__ = _getstate_without_unwritten_fields
 
 
 @dataclass

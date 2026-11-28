@@ -149,6 +149,68 @@ def test_extract_protein_sequence(case):
 
 
 # --------------------------------------------------------------------------- #
+# polymer_chain_ids / resolve_label_chain_id
+# --------------------------------------------------------------------------- #
+_ATOM_SITE_CIF = """data_1ABC
+#
+loop_
+_atom_site.group_PDB
+_atom_site.id
+_atom_site.label_atom_id
+_atom_site.label_asym_id
+_atom_site.auth_asym_id
+ATOM   1 N    A B
+ATOM   2 "C1'" A B
+HETATM 3 O    C B
+ATOM   4 N    D A
+#
+_other.item 1
+"""
+
+
+def test_polymer_chain_ids():
+    assert helpers.polymer_chain_ids(_ATOM_SITE_CIF) == {"A": "B", "D": "A"}
+
+
+def test_resolve_label_chain_id():
+    chains = helpers.polymer_chain_ids(_ATOM_SITE_CIF)
+    # An author chain ID is mapped to its label chain ID
+    assert helpers.resolve_label_chain_id("B", chains) == "A"
+
+
+# --------------------------------------------------------------------------- #
+# take_templates
+# --------------------------------------------------------------------------- #
+_CHAINS_BY_CIF = {
+    "a.cif": {"A": "A"},
+    "b.cif": {"A": "B"},
+    "c.cif": {"A": "A", "B": "B"},
+    "d.cif": {"A": "A"},
+    "e.cif": {"A": "A"},
+}
+_ORDERED = [
+    ("1AAA_A", "a.cif", "A"),
+    ("1BBB_B", "b.cif", "B"),
+    ("1CCC_X", "c.cif", "X"),
+    ("1CCC_B", "c.cif", "B"),
+    ("1DDD_A", "d.cif", "A"),
+    ("1EEE_A", "e.cif", "A"),
+]
+
+
+def test_take_templates_first_four_with_chains():
+    selected, skipped = helpers.take_templates(_ORDERED, _CHAINS_BY_CIF.get)
+    assert selected == [
+        ("1AAA_A", "a.cif", "A"),
+        ("1BBB_B", "b.cif", "A"),
+        ("1CCC_B", "c.cif", "B"),
+        ("1DDD_A", "d.cif", "A"),
+    ]
+    assert skipped == ["1CCC_X"]
+    assert len(selected) == helpers.MAX_TEMPLATE_CIFS
+
+
+# --------------------------------------------------------------------------- #
 # kmer_set
 # --------------------------------------------------------------------------- #
 kmer_set_cases = [
@@ -316,16 +378,16 @@ build_runner_cases = [
 def test_build_runner_yaml(case):
     text = helpers.build_runner_yaml(use_low_mem=case["use_low_mem"])
     assert "structure_format: pdb" in text
-    assert "cif_direct_min_score: 0.05" in text
+    # Explicit CIF-direct mode applies no score threshold
+    assert "cif_direct_min_score" not in text
     assert "use_triton_triangle_kernels: true" in text
     assert "use_deepspeed_evo_attention: false" in text
     assert "- predict" in text
     assert ("- low_mem" in text) is case["has_low_mem"]
 
 
-def test_build_runner_yaml_custom_score():
-    text = helpers.build_runner_yaml(cif_direct_min_score=0.1, structure_format="mmcif")
-    assert "cif_direct_min_score: 0.1" in text
+def test_build_runner_yaml_custom_format():
+    text = helpers.build_runner_yaml(structure_format="mmcif")
     assert "structure_format: mmcif" in text
 
 

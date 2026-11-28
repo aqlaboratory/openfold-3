@@ -16,6 +16,8 @@ pixi run -e openfold3-cuda12 setup-pdb-subset
 pixi run -e openfold3-cuda12 pytest openfold3/tests/test_training_full.py
 ```
 
+The mini training set has no template alignment store or template metadata index, so the training test trains without templates. Its generated runner yaml still sets the removed `template_cache_directory`, which the test strips; loading that yaml directly fails with an error naming the template fields to set instead (see {ref}`Template data <training-template-data>`).
+
 
 ## 2. Download the Dataset
 
@@ -25,6 +27,35 @@ The pre-processed PDB training dataset is hosted on AWS S3. Download it using th
 aws s3 sync s3://openfold3-data/pdb_training_set/ /shared/openfold3/pdb_training_set/ --no-sign-request
 
 ```
+
+(training-template-data)=
+### 2.1 Template Data
+
+The download does not include the template data used for training: a CCD SQLite, the template structure arrays with their metadata index, and the PDB alignment store. Build them, in this order, from an mmCIF mirror of the PDB, the matching `components.cif`, and the template alignments (hmmsearch/hmmalign output against `pdb_seqres.txt`, one `<alignment_representative_id>/hmm_output.sto` per representative):
+
+```bash
+# 1. CCD SQLite, from the components.cif matching the mirror
+python scripts/data_preprocessing/build_ccd_sqlite.py \
+    --components-cif /shared/openfold3/pdb_mmcif/components.cif \
+    --source-date 2026-10-15 \
+    --output-path /shared/openfold3/template_data/components.2026-10-15.sqlite
+
+# 2. Template structure arrays and metadata index, in one pass over the mirror
+python scripts/data_preprocessing/build_template_metadata.py \
+    --mmcif-directory /shared/openfold3/pdb_mmcif/mmcif_files \
+    --snapshot-date 2026-10-15 \
+    --ccd-file /shared/openfold3/template_data/components.2026-10-15.sqlite \
+    --structure-array-directory /shared/openfold3/template_data/template_structure_arrays \
+    --output-path /shared/openfold3/template_data/template_metadata.2026-10-15.sqlite
+
+# 3. PDB alignment store, from the template alignments of the PDB representatives
+python scripts/data_preprocessing/convert_template_alignments.py \
+    --alignment-root /shared/openfold3/pdb_training_set/template_alignments \
+    --filename hmm_output.sto \
+    --out /shared/openfold3/template_data/pdb_template_alignments.sqlite
+```
+
+The paths are placeholders, and `--snapshot-date` is the date the mirror was copied. The monomer distillation datasets read their template alignments directly from `<alignment_representative_id>/hmm_output.sto.zst` (or `hmm_output.sto`) files and need no store. See {ref}`Template data <data-pipeline-template-data>` in the data pipeline reference for the outputs.
 
 ## 3. Prepare the Training Config
 
@@ -120,8 +151,9 @@ dataset_paths:
     target_structures_directory: /shared/openfold3/pdb_training_set/preprocessed_pdb_data/standard/structure_files
     target_structure_file_format: npz
     reference_molecule_directory: /shared/openfold3/pdb_training_set/preprocessed_pdb_data/standard/reference_mols
-    template_cache_directory: /shared/openfold3/pdb_training_set/templates/train_template_cache
-    template_structure_array_directory: /shared/openfold3/pdb_training_set/templates/template_structure_arrays
+    template_alignment_db_path: /shared/openfold3/template_data/pdb_template_alignments.sqlite  # convert_template_alignments.py
+    template_metadata_path: /shared/openfold3/template_data/template_metadata.<snapshot_date>.sqlite  # build_template_metadata.py
+    template_structure_array_directory: /shared/openfold3/template_data/template_structure_arrays  # build_template_metadata.py
     template_structures_directory: none
     template_file_format: npz
     ccd_file: null
@@ -134,12 +166,15 @@ dataset_paths:
     target_structures_directory: /shared/openfold3/pdb_training_set/preprocessed_pdb_data/standard/structure_files
     target_structure_file_format: npz
     reference_molecule_directory: /shared/openfold3/pdb_training_set/preprocessed_pdb_data/standard/reference_mols
-    template_cache_directory: /shared/openfold3/pdb_training_set/templates/val_template_cache
-    template_structure_array_directory: /shared/openfold3/pdb_training_set/templates/template_structure_arrays
+    template_alignment_db_path: /shared/openfold3/template_data/pdb_template_alignments.sqlite  # convert_template_alignments.py
+    template_metadata_path: /shared/openfold3/template_data/template_metadata.<snapshot_date>.sqlite  # build_template_metadata.py
+    template_structure_array_directory: /shared/openfold3/template_data/template_structure_arrays  # build_template_metadata.py
     template_structures_directory: none
     template_file_format: npz
     ccd_file: null
 ```
+
+The template fields are described in the {ref}`configuration reference <full-ref-training-dataset-paths>`; the template selection settings of each dataset (`config.template`) in {ref}`Template Settings <full-ref-template-settings>`. `template_cache_directory` was removed: a config that still sets it, to any value, fails to load.
 
 For example configurations for all stages of training, please see [examples/training_yamls/](https://github.com/aqlaboratory/openfold-3/tree/main/examples/training_yamls):
 - `initial_training.yml`: Standard initial training configuration

@@ -369,14 +369,29 @@ MPS inference is currently ~3-5x faster than CPU-only inference for the same que
 
 ---
 
+(inference-template-settings)=
+#### 🧬 Template Date Cutoff and Structures
+
+**Template date cutoff.** By default, inference now uses only templates released on or before 2021-09-30; earlier versions applied no date cutoff. The cutoff is a template setting of the runner yaml:
+
+```yaml
+dataset_config_kwargs:
+  template:
+    max_release_date: 2021-09-30  # inclusive; null turns the date filter off
+```
+
+`template_preprocessor_settings.max_release_date` was removed: any value there, `null` included, is an error that names `dataset_config_kwargs.template.max_release_date`. The other removed template options are listed in the {ref}`configuration reference <full-ref-removed-template-options>`.
+
+**Template structures.** Before prediction, a template hit covered by the template metadata index (`template_preprocessor_settings.metadata_path`) is loaded from the index's structure arrays (`structure_array_directory`). Any other hit needs its mmCIF file: a local one (`structure_directory`, then the run's downloads), or otherwise a download from RCSB if `fetch_missing_structures` is set; its chains then reuse an existing structure array or one is written for this run. With a template metadata index (`metadata_path`), hits it covers need no parsing or download, and when the cutoff is on or before the date of the mirror the index was built from, a hit missing from the index is skipped without a download. Structures are never downloaded while the model runs. See the {doc}`template how-to <template_how_to>` for the details and limits.
+
 (inference-cif-direct-templates)=
 #### 🧬 CIF Direct Template Mode
 
-OpenFold3 supports providing template structures directly as CIF files, including gzip-compressed `.cif.gz` files, without requiring pre-computed template alignments. Compressed CIF files can be supplied directly; manual decompression is not required. In this mode, the system automatically:
+OpenFold3 supports providing template structures directly as CIF files without requiring pre-computed template alignments. Without `template_cif_chain_ids` (automatic mode), the system:
 1. Parses each provided CIF file
-2. Extracts all chains and their sequences
-3. Aligns each chain to your query sequence
-4. Selects the best matching chain based on sequence identity × coverage score
+2. Extracts all protein chains and their sequences
+3. Aligns each chain to your query sequence with Kalign
+4. Keeps the best matching chain of each file, by sequence identity × coverage, if its score is at least `cif_direct_min_score`, and uses the best `n_templates` of them
 
 This is particularly useful for stateless inference environments or when you have specific template structures but no alignment files.
 
@@ -398,7 +413,7 @@ In your query JSON, specify `template_cif_paths` instead of `template_alignment_
                         "path/to/template2.cif",
                         "path/to/template3.cif"
                     ],
-                    "template_cif_chain_ids": ["A", null, "B"]
+                    "template_cif_chain_ids": ["A", "C", "B"]
                 }
             ]
         }
@@ -406,11 +421,11 @@ In your query JSON, specify `template_cif_paths` instead of `template_alignment_
 }
 ```
 
-Optionally, use `template_cif_chain_ids` to specify which chain to use from each CIF file. Use `null` to let the system automatically select the best-matching chain.
+Optionally, use `template_cif_chain_ids` (explicit mode) to name the chain of every CIF file, by its label chain ID: the named chains are used in the given order, with no score threshold, and at most 4 files can be given this way. The two modes cannot be mixed, so the list must not contain `null`.
 
 **Configuration:**
 
-You can adjust the minimum score threshold for chain selection in your `runner.yml`:
+You can adjust the minimum score threshold of automatic mode in your `runner.yml`:
 
 ```yaml
 template_preprocessor_settings:
@@ -418,9 +433,10 @@ template_preprocessor_settings:
 ```
 
 **Notes:**
-- For multi-chain CIF files, only the best matching chain per file is used as a template
+- In automatic mode, only the best matching chain per file is used as a template
 - The `template_cif_paths` field cannot be used together with `template_alignment_file_path`
 - This mode is currently supported for protein chains only
+- See {ref}`CIF Direct Templates <23-cif-direct-templates>` for the errors raised for invalid inputs
 
 ---
 
@@ -448,12 +464,22 @@ By default, temporary MSA and template files live beside the prediction output:
     │   └── <run-id>/
     └── template_data/
         └── <run-id>/
+            ├── template_structures/          # downloaded template structures
+            ├── template_structure_arrays/    # structure arrays of the used chains
+            ├── template_alignments/          # alignments converted from .m8 hit tables
+            └── template_metadata.sqlite      # metadata of the templates resolved for this run
 ```
 
+Downloads and structure arrays are shared by the runs that use the same template
+output directory. Each run writes its `template_metadata.sqlite` and converted
+alignments there, replacing those of an earlier run, so runs that share an explicitly
+set directory must not run at the same time.
+
 OpenFold creates these directories only when needed. If `cleanup_msa_dir` is
-`true`, it removes the default template directory after normal completion or a
-handled error. Explicit template output directories are never removed. A process
-or node crash may leave intermediate directories under the output directory.
+`true`, it removes the default template directory, which the run created and owns,
+after normal completion or a handled error. An explicitly set
+`template_preprocessor_settings.output_directory` is never removed. A process or node
+crash may leave intermediate directories under the output directory.
 
 You can turn off either output in `runner.yml`:
 
@@ -647,13 +673,13 @@ This file representing the full input query in a validated internal format defin
 
 - If `--use-templates=True`, automatically populates:
 
-  - `template_alignment_file_path`: Path to the preprocessed template cache entry `.npz` file used for template featurization. By default, template cache entries are automatically created in a short preprocessing step using the raw template alignment files provided under this same field and the template structures identified in the alignment. 
+  - `template_alignment_file_path`: Path to the raw template alignment (`.sto`, `.sto.zst`, `.a3m`, `.a3m.zst`) or hit table (`.m8`) of the chain, as given or as written by the ColabFold MSA server. It is never rewritten: an `.m8` file keeps its path, and its converted alignment is kept under the run's template output directory. A path to a template cache entry `.npz` of earlier versions is an error; point the field at the raw alignment instead.
 
   - `template_cif_paths`: List of paths to CIF template files when using {ref}`CIF direct template mode <inference-cif-direct-templates>`. This field is mutually exclusive with `template_alignment_file_path`.
 
-  - `template_cif_chain_ids`: List of chain IDs to use from each corresponding CIF file in `template_cif_paths`. Use `null` for entries where automatic chain selection is desired. Must have the same length as `template_cif_paths` if provided.
+  - `template_cif_chain_ids`: List of label chain IDs to use from each corresponding CIF file in `template_cif_paths` (explicit mode). Must name a chain for every file; leave the field out for automatic chain selection.
 
-  - `template_entry_chain_ids`: List of template chains, identified by their entry (typically PDB) IDs and chain IDs, used for featurization. By default, up to the first 4 of these chains are used.
+  - `template_entry_chain_ids`: Removed. The templates of a chain are selected from its alignment, and a query that still has this field, with any value, is an error.
 
   Note: Refer to the {doc}`Template How-To Documentation <template_how_to>` for how to specify these fields if you want to use precomputed template alignments instead of Colabfold alignments for template inputs, or see {ref}`CIF Direct Template Mode <inference-cif-direct-templates>` for using template structures directly without alignments.
 

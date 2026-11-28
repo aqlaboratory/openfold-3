@@ -47,6 +47,7 @@ from openfold3.core.data.primitives.sequence.template_hit_filter import (
     TemplateHitFilter,
     TemplateHitFilterSettings,
 )
+from openfold3.core.data.resources.residues import RESTYPE_INDEX_3
 from openfold3.projects.of3_all_atom.config.dataset_config_components import (
     TemplateCacheSettings,
 )
@@ -55,11 +56,13 @@ from openfold3.tests.utils.template_helpers import (
     FixtureRow,
     make_metadata,
     make_query_atom_array,
+    make_training_dataset,
     match_mask,
     metadata_sqlite,
     write_a3m,
     write_alignment_store,
     write_sto,
+    write_training_template_fixture,
 )
 
 AMINO = "ACDEFGHIKLMNPQRSTVWY"
@@ -427,3 +430,28 @@ class _TemplateFeatures(torch.utils.data.Dataset):
         self.dataset.n_tokens = 2 * len(TRAINING_QUERY)
         features = self.dataset.create_template_features("1qry", self.atom_array)
         return features, os.getpid()
+
+
+def test_dataset_in_dataloader_workers(tmp_path, template_ccd_sqlite):
+    """Workers open the template files lazily and give the in-process features."""
+    fixture = write_training_template_fixture(tmp_path, template_ccd_sqlite)
+    dataset = make_training_dataset(
+        fixture, "ValidationPDBDataset", template={"take_top_k": True}
+    )
+    expected, _ = _TemplateFeatures(dataset, 1)[0]
+    restype = expected["template_restype"].numpy()
+    # 1abc, 2def and 5mno, in both chains
+    assert (restype != RESTYPE_INDEX_3["GAP"]).any(axis=1).sum() == 3
+
+    loader = torch.utils.data.DataLoader(
+        _TemplateFeatures(dataset, 4),
+        batch_size=None,
+        num_workers=2,
+        multiprocessing_context="fork",
+    )
+    results = list(loader)
+
+    assert {pid for _, pid in results} - {os.getpid()}
+    for features, _ in results:
+        for name, value in expected.items():
+            np.testing.assert_array_equal(features[name], value)

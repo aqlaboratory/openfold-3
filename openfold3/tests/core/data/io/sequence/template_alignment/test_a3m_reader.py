@@ -25,6 +25,7 @@ from openfold3.core.data.io.sequence.template_alignment import (
     AlignmentSource,
     QueryRow,
     open_alignment_reader,
+    sniff_template_alignment_format,
 )
 from openfold3.core.data.io.sequence.template_alignment.a3m import A3mReader
 from openfold3.core.data.io.sequence.template_alignment.base import (
@@ -145,3 +146,20 @@ def test_empty_zst(tmp_path, marker):
         with pytest.raises(AlignmentReadError) as e:
             open_alignment_reader(_source(path), settings=TRAINING)
         assert e.value.reason == AlignmentErrorReason.EMPTY_UNMARKED
+
+
+@pytest.mark.parametrize(
+    "name, query",
+    [("a3m_no_realign.a3m", True), ("a3m_realign.a3m", False)],
+)
+def test_hmmsearch_header_inputs(name, query):
+    """The committed A3M inputs: hit headers in the hmmsearch form, with and without
+    a query row."""
+    source = _source(INPUTS / name)
+    sniff_template_alignment_format(source, settings=INFERENCE)
+    with open_alignment_reader(source, settings=INFERENCE) as reader:
+        rows = read_all_rows(reader)
+    assert reader.n_match_columns == (253 if query else 69)
+    assert (reader.query is not None) is query
+    assert [r.name for r in rows] == ["2jsf_A/4-73", "4ut6_A/291-361"]
+    assert all(r.defect is None for r in rows)

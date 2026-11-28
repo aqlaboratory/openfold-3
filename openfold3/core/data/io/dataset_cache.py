@@ -26,6 +26,7 @@ import lmdb
 
 from openfold3.core.data.primitives.caches.format import (
     DATASET_CACHE_CLASS_REGISTRY,
+    UNWRITTEN_CACHE_FIELDS,
 )
 from openfold3.core.data.resources.residues import MoleculeType
 
@@ -68,6 +69,19 @@ def format_nested_dict_for_json(data: dict) -> dict:
     return data
 
 
+def _drop_unwritten_fields(data: Any) -> Any:
+    """Removes the UNWRITTEN_CACHE_FIELDS keys, whatever their value, at any depth."""
+    if isinstance(data, dict):
+        return {
+            k: _drop_unwritten_fields(v)
+            for k, v in data.items()
+            if k not in UNWRITTEN_CACHE_FIELDS
+        }
+    if isinstance(data, list):
+        return [_drop_unwritten_fields(v) for v in data]
+    return data
+
+
 def convert_dataclass_to_dict(dataclass: Any) -> dict:
     """Converts a dataclass into a dictionary.
 
@@ -92,6 +106,9 @@ def convert_dataclass_to_dict(dataclass: Any) -> dict:
     DataCacheType: TypeAlias = PreprocessingDataCache | DatasetCache
 
     datacache_dict = asdict(dataclass)
+
+    # Fields the data pipeline no longer reads are not written
+    datacache_dict = _drop_unwritten_fields(datacache_dict)
 
     # Remove private fields
     datacache_dict = {k: v for k, v in datacache_dict.items() if not k.startswith("_")}
