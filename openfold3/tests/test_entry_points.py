@@ -39,7 +39,6 @@ import openfold3.core.model.primitives.initialization as initialization
 from openfold3 import run_openfold, setup_openfold
 from openfold3.core.config import config_utils
 from openfold3.core.data.framework.data_module import DataModuleConfig
-from openfold3.core.data.pipelines.preprocessing import template as template_module
 from openfold3.core.utils.callbacks import SecondsPerIterationProgressBar
 from openfold3.entry_points.experiment_runner import (
     InferenceExperimentRunner,
@@ -100,11 +99,7 @@ def _create_fake_file(path: Path) -> None:
 
 def _reserve_template_output(expt_config: InferenceExperimentConfig) -> Path:
     settings = expt_config.template_preprocessor_settings
-    preprocessor = template_module.TemplatePreprocessor(
-        input_set=InferenceQuerySet(queries={}),
-        config=settings,
-    )
-    preprocessor._ensure_output_directories()
+    settings.ensure_output_directories()
     assert settings.output_directory is not None
     return settings.output_directory
 
@@ -120,6 +115,11 @@ class TestTrainingExperiment:
         """Minimal runner yaml containing only dataset configs."""
         test_dummy_file = tmp_path / "test.json"
         test_dummy_file.write_text("test")
+        # Only the paths are checked when the config is read
+        template_store = tmp_path / "pdb_full.sqlite"
+        template_metadata = tmp_path / "template_metadata.sqlite"
+        template_store.touch()
+        template_metadata.touch()
 
         test_yaml_str = textwrap.dedent(f"""\
             data_module_args:
@@ -170,7 +170,8 @@ class TestTrainingExperiment:
                     target_structure_file_format: npz
                     dataset_cache_file: {test_dummy_file}
                     reference_molecule_directory: {tmp_path}
-                    template_cache_directory: {tmp_path}
+                    template_alignment_db_path: {template_store}
+                    template_metadata_path: {template_metadata}
                     template_structure_array_directory: {tmp_path}
                     template_structures_directory: null
                     template_file_format: pkl
@@ -184,7 +185,8 @@ class TestTrainingExperiment:
                     target_structure_file_format: npz
                     dataset_cache_file: {test_dummy_file}
                     reference_molecule_directory: {tmp_path}
-                    template_cache_directory: {tmp_path}
+                    template_alignment_db_path: {template_store}
+                    template_metadata_path: {template_metadata}
                     template_structure_array_directory: {tmp_path}
                     template_structures_directory: null
                     template_file_format: pkl
@@ -1194,13 +1196,9 @@ class TestInferenceCommandLineSettings:
         settings.output_directory.mkdir(parents=True)
         sentinel = settings.output_directory / "foreign-owner"
         sentinel.write_text("active")
-        preprocessor = template_module.TemplatePreprocessor(
-            input_set=InferenceQuerySet(queries={}),
-            config=settings,
-        )
 
         with pytest.raises(FileExistsError):
-            preprocessor._ensure_output_directories()
+            settings.ensure_output_directories()
 
         runner.cleanup_intermediates()
 

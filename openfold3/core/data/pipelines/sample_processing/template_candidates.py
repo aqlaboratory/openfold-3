@@ -602,10 +602,32 @@ class TemplateCandidateProvider:
         self._check_pid()
         if max_hits < 0:
             raise ValueError(f"max_hits must be >= 0, got {max_hits}")
+        if chain_input.cif_paths is not None:
+            return self._cif_direct_result(chain_input, max_hits)
         try:
             return self._candidate_result(chain_input, release_date_cutoff, max_hits)
         finally:
             self._enforce_rep_cache_bounds()
+
+    def _cif_direct_result(
+        self, chain_input: ChainTemplateInput, max_hits: int
+    ) -> CandidateResult:
+        """The candidates of a chain whose template structures are given directly."""
+        # Imported here: the inference module builds on this one
+        from openfold3.core.data.pipelines.preprocessing.template_inference import (
+            build_cif_direct_candidates,
+        )
+
+        candidates = build_cif_direct_candidates(
+            chain_input,
+            min_score=self.cif_direct_min_score,
+            max_hits=max_hits,
+            ccd=self.ccd,
+            letters=self.letters,
+            chain_cache=self.chain_cache,
+            memo=self._cif_direct_memo,
+        )
+        return CandidateResult(tuple(candidates), chain_input.query_sequence)
 
     def _candidate_result(
         self,

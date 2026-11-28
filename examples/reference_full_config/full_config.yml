@@ -11,7 +11,7 @@
 # ExperimentSettings: https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/entry_points/validator.py#L247
 # Overall experiment settings 
 experiment_settings:
-  mode: predict [predict | train]
+  mode: predict  # predict | train
   output_dir: ./ 
   log_dir: null
   fp32_matmul_precision: high [highest | high | medium]
@@ -70,7 +70,7 @@ data_module_args:
 # DatasetConfigKwargs: https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_configs.py#L270
 # Arguments for creating template and MSA features
 dataset_config_kwargs: 
-  ccd_file_path: null  # if null, uses CCD from Biotite
+  ccd_file_path: null  # CCD SQLite (build_ccd_sqlite.py); null uses biotite's bundled CCD
   # MSA Settings: https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py#L32
   # Use this section to customize parsing of MSAs into features, more information in docs/source/precomputed_msa_how_to.md
   msa: 
@@ -117,9 +117,20 @@ dataset_config_kwargs:
       - colabfold_main
     paired_msa_order:
       - colabfold_paired
+  # TemplateSettings: https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py (class TemplateSettings)
+  # Template selection, more information in docs/source/configuration_reference.md
   template:
     n_templates: 4
     take_top_k: true
+    max_release_date: 2021-09-30  # inclusive; null disables the date filter
+    filter:
+      max_subsequence_ratio: 0.95
+      min_hit_length: 10
+      min_resolved_fraction: 0.1
+      min_align_ratio: 0.1
+    cache:
+      template_chain_cache_max_bytes: 536870912  # per dataloader worker
+    # max_hits only matters with take_top_k: false (pool of the random draw)
   # constraints for pocket diffusion sampling
   pocket_sampling:
     enabled: True
@@ -139,9 +150,9 @@ dataset_config_kwargs:
 # OutputWriterSettings: https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/entry_points/validator.py#L141
 # Configure the output formats / content
 output_writer_settings: 
-  structure_format: cif  [cif | pdb | cif.gz]
-  full_confidence_output_format: json [json | npz]
-  full_confidence_output_dtype: float16 [float32 | float16]
+  structure_format: cif  # cif | pdb | cif.gz
+  full_confidence_output_format: json  # json | npz
+  full_confidence_output_dtype: float16  # float32 | float16
   write_features: false
   write_latent_outputs: false
   write_full_confidence_scores: true
@@ -159,35 +170,21 @@ msa_computation_settings:
   save_colabfold_outputs: true
   colabfold_output_dir: null
 
-# TemplatePreprocessorSettings: https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/core/data/pipelines/preprocessing/template.py#L1459
-# Configure template processing settings, more information in docs/source/template_how_to.md
-template_preprocessor_settings: 
-  mode: predict
+# TemplatePreprocessorSettings: https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/core/data/pipelines/preprocessing/template.py (class TemplatePreprocessorSettings)
+# Configure template input preparation, more information in docs/source/template_how_to.md
+template_preprocessor_settings:
   moltypes:
     - 0
-  max_sequences_parse: 200
-  max_seq_id: null
-  min_align: null
-  min_len: null
-  max_release_date: null
-  min_release_date_diff: null
-  max_templates: 20
-  cif_direct_min_score: 0.1
-  min_f_resolved: 0.1
+  cif_direct_min_score: 0.1  # template_cif_paths without chain IDs only
   fetch_missing_structures: true
-  create_precache: false
-  preparse_structures: false
-  create_logs: false
+  preparse_structures: true
   n_processes: 1
   chunksize: 1
-  preprocess_timeout: 60
+  preprocess_timeout: 300
+  max_prepare_resolves: 200  # structures parsed or downloaded per template alignment; not a row cap
+  metadata_path: null  # optional template metadata index (build_template_metadata.py)
   structure_directory: null
   structure_file_format: cif
   output_directory: null
-  precache_directory: null
-  structure_array_directory: null
-  cache_directory: null
-  log_directory: null
+  structure_array_directory: null  # the structure arrays of metadata_path
   ccd_file_path: null
-  template_alignment_directory: null  # train mode only
-  alignment_representatives_fasta: null  # train mode only

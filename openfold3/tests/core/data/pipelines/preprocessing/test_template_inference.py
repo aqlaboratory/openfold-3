@@ -1,0 +1,624 @@
+# Copyright 2026 AlQuraishi Laboratory
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Tests for the template inputs of inference runs: preparation at prepare_data
+(structure resolution, hit tables, validation) and template selection at getitem."""
+
+import io
+import logging
+from datetime import date
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+import requests
+
+import openfold3
+from openfold3.core.data.framework.single_datasets.inference import InferenceDataset
+from openfold3.core.data.io.sequence.template_alignment import (
+    AlignmentReaderSettings,
+    AlignmentSource,
+    open_alignment_reader,
+)
+from openfold3.core.data.io.structure.ccd_sqlite import SQLiteCCD
+from openfold3.core.data.pipelines.preprocessing import template_inference as ti
+from openfold3.core.data.pipelines.preprocessing.template import (
+    TemplatePreprocessorSettings,
+)
+from openfold3.core.data.pipelines.preprocessing.template_inference import (
+    build_cif_direct_candidates,
+    kalign_hit_row,
+    m8_override_key,
+    prepare_inference_template_inputs,
+)
+from openfold3.core.data.pipelines.sample_processing.template_candidates import (
+    ChainTemplateInput,
+    LRUMemo,
+)
+from openfold3.core.data.primitives.sequence.template_hit_filter import (
+    parse_hit_description,
+    query_to_hit_mapping,
+)
+from openfold3.core.data.resources.residues import RESTYPE_INDEX_3
+from openfold3.projects.of3_all_atom.config.dataset_config_components import (
+    TemplateSettings,
+)
+from openfold3.projects.of3_all_atom.config.dataset_configs import InferenceJobConfig
+from openfold3.projects.of3_all_atom.config.inference_query_format import (
+    InferenceQuerySet,
+)
+from openfold3.tests.utils.template_helpers import (
+    TRAINING_QUERY,
+    make_metadata,
+    make_query_atom_array,
+    template_metadata_for,
+    write_template_alignment,
+    write_training_template_fixture,
+)
+
+GAP = RESTYPE_INDEX_3["GAP"]
+MMCIFS = Path(openfold3.__file__).parent / "tests" / "test_data" / "mmcifs"
+TEMPLATE = TemplateSettings(take_top_k=True, max_release_date=date(2021, 9, 30))
+
+
+@pytest.fixture
+def world(tmp_path, template_ccd_sqlite):
+    """Templates 1abc, 2def, 3ghi (2025), 4jkl (no array), 5mno of TRAINING_QUERY."""
+    return write_training_template_fixture(tmp_path / "world", template_ccd_sqlite)
+
+
+def _query_set(path=None, **chain_fields) -> InferenceQuerySet:
+    chain = {
+        "molecule_type": "protein",
+        "chain_ids": ["A", "B"],
+        "sequence": TRAINING_QUERY,
+        **chain_fields,
+    }
+    if path is not None:
+        chain["template_alignment_file_path"] = str(path)
+    return InferenceQuerySet.model_validate(
+        {"queries": {"q": {"query_name": "q", "chains": [chain]}}}
+    )
+
+
+def _tps(tmp_path, **fields) -> TemplatePreprocessorSettings:
+    fields.setdefault("fetch_missing_structures", False)
+    return TemplatePreprocessorSettings(output_directory=tmp_path / "out", **fields)
+
+
+def _dataset(query_set, tps, ccd_path, use_templates=True):
+    return InferenceDataset(
+        InferenceJobConfig(
+            query_set=query_set,
+            template=TEMPLATE,
+            template_preprocessor_settings=tps,
+            ccd_file_path=ccd_path,
+            use_templates=use_templates,
+        )
+    )
+
+
+def _getitem(query_set, tps, ccd_path, use_templates=True):
+    dataset = _dataset(query_set, tps, ccd_path, use_templates)
+    query = query_set.queries["q"]
+    atom_array = make_query_atom_array({"A": TRAINING_QUERY, "B": TRAINING_QUERY})
+    features = dataset.create_template_features(
+        query, atom_array, len(np.unique(atom_array.token_id))
+    )
+    return dataset, features
+
+
+def _candidates(dataset, query_set, name="q"):
+    provider = dataset.template_candidate_provider
+    chain = query_set.queries[name].chains[0]
+    chain_input = ti.chain_template_input(chain, dataset.template_preprocessor_settings)
+    result = provider.get_candidate_result(chain_input, date(2021, 9, 30), 4)
+    return [c.template_id for c in result.candidates]
+
+
+def _alignment(world, tmp_path, pdb_ids=("1abc", "2def", "3ghi", "4jkl", "5mno")):
+    return write_template_alignment(
+        tmp_path / "aln" / "hmm_output.a3m",
+        TRAINING_QUERY,
+        [world.records[(p, "A")] for p in pdb_ids],
+    )
+
+
+# ---------------------------------------------------------------------------
+# Hit table rows
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "template",
+    ["XXMKTAYIAKQRGSLEV", "MKTAYIAKWWWQRGSLEVFH"],
+    ids=["n_overhang", "insert"],
+)
+def test_kalign_hit_row_roundtrip(tmp_path, template):
+    query = "MKTAYIAKQRGSLEVFH"
+    record = make_metadata("1abc", "B", "C", template)
+    row = kalign_hit_row(query, record)
+    assert row is not None
+    name, description, aligned = row
+
+    hit = parse_hit_description(name, description)
+    assert (hit.pdb_id, hit.auth_chain_id, hit.full_length) == (
+        "1abc",
+        "B",
+        len(template),
+    )
+    # One match column per query residue; the row's residues are a stretch of the
+    # template
+    assert sum(c.isupper() or c == "-" for c in aligned.decode()) == len(query)
+    residues = aligned.decode().upper().replace("-", "")
+    assert residues == template[hit.start - 1 : hit.end]
+
+    path = tmp_path / "x.a3m"
+    ti.write_alignment_a3m(path, query, [row])
+    with open_alignment_reader(
+        AlignmentSource.from_file(path), settings=AlignmentReaderSettings()
+    ) as reader:
+        assert reader.query.sequence == query
+        (read_row,) = reader.read(10)
+    pairs = query_to_hit_mapping(read_row.aligned, hit, template.encode())
+    assert len(pairs) > 0
+    assert np.all(np.diff(pairs, axis=0) > 0)
+
+
+def test_peptides_of_nucleotide_letters_are_aligned_as_protein(monkeypatch):
+    """Peptides of only A, C, G and T are aligned with protein scoring, not as DNA,
+    in hit table conversion and for template structures given directly."""
+    query = "GCATGCAGTCAGTCAAGCTTGCA"
+    template = "GCATGCAGTTCAGTCAAGCTGCA"
+    row = kalign_hit_row(query, make_metadata("1abc", "A", "A", template))
+    # As DNA, query residue 9 (T) would pair with template residue 9
+    assert row[2] == b"GCATGCAGtTCAGTCAAGC-TGCA"
+
+    monkeypatch.setattr(
+        ti,
+        "_chain_residues",
+        lambda chain, letters: (template, np.arange(1, len(template) + 1)),
+    )
+    _, idx_map = ti._align_cif_chain(query, None, {})
+    assert idx_map[8].tolist() == [9, 10]
+
+
+# ---------------------------------------------------------------------------
+# Precomputed alignments
+# ---------------------------------------------------------------------------
+
+
+def test_global_index_needs_no_preparation(world, tmp_path):
+    """With the global index and its arrays and nothing to resolve, getitem does the
+    whole selection: date and structure checks apply, nothing is written."""
+    query_set = _query_set(_alignment(world, tmp_path))
+    tps = _tps(
+        tmp_path,
+        metadata_path=world.metadata_path,
+        structure_array_directory=world.structure_array_directory,
+    )
+    prepare_inference_template_inputs(query_set, TEMPLATE, tps)
+    assert tps.run_metadata_path is None
+    assert tps.run_alignment_paths == {}
+
+    dataset, features = _getitem(query_set, tps, world.ccd_path)
+
+    assert _candidates(dataset, query_set) == ["1abc_A", "2def_A", "5mno_A"]
+    restype = features["template_restype"].numpy()
+    np.testing.assert_array_equal(restype[:, :30], restype[:, 30:])
+    assert (restype[:3] != GAP).any(axis=1).all() and (restype[3] == GAP).all()
+
+
+def test_local_mmcifs_without_index(world, tmp_path):
+    """Without an index, the hits' entries are parsed from the user's mmCIF
+    directory into a run-local index and structure arrays; the user directory is
+    not written to and the query set is not changed."""
+    alignment = _alignment(world, tmp_path)
+    query_set = _query_set(alignment)
+    before = query_set.model_dump_json()
+    mirror = sorted(p.name for p in world.mmcif_directory.iterdir())
+    tps = _tps(tmp_path, structure_directory=world.mmcif_directory)
+
+    prepare_inference_template_inputs(query_set, TEMPLATE, tps)
+
+    assert query_set.model_dump_json() == before
+    assert sorted(p.name for p in world.mmcif_directory.iterdir()) == mirror
+    assert tps.run_metadata_path == tps.output_directory / "template_metadata.sqlite"
+    run_arrays = tps.run_structure_array_directory
+    assert (run_arrays / "1abc" / "1abc_A.npz").is_file()
+    # A hit without a record is resolved for its release date, even if it then
+    # fails the date check (3ghi, 2025)
+    assert (run_arrays / "3ghi" / "3ghi_A.npz").is_file()
+
+    dataset, features = _getitem(query_set, tps, world.ccd_path)
+    # The array-less entry is usable from its mmCIF file at inference
+    assert _candidates(dataset, query_set) == ["1abc_A", "2def_A", "4jkl_A", "5mno_A"]
+    assert (features["template_restype"].numpy() != GAP).any(axis=1).all()
+
+
+def test_budget_stops_preparation_as_a_prefix(world, tmp_path):
+    query_set = _query_set(_alignment(world, tmp_path))
+    tps = _tps(
+        tmp_path, structure_directory=world.mmcif_directory, max_prepare_resolves=1
+    )
+    prepare_inference_template_inputs(query_set, TEMPLATE, tps)
+
+    dataset, _ = _getitem(query_set, tps, world.ccd_path)
+    # Only the first entry was resolved; later hits have no metadata at getitem
+    assert _candidates(dataset, query_set) == ["1abc_A"]
+
+
+def test_query_row_mismatch_gives_no_templates(world, tmp_path, caplog):
+    alignment = _alignment(world, tmp_path)
+    query_set = _query_set(alignment, sequence=TRAINING_QUERY[:-1] + "A")
+    tps = _tps(tmp_path, structure_directory=world.mmcif_directory)
+    with caplog.at_level(logging.WARNING, logger=ti.logger.name):
+        prepare_inference_template_inputs(query_set, TEMPLATE, tps)
+    assert any("not computed for this query" in r.getMessage() for r in caplog.records)
+
+    _, features = _getitem(query_set, tps, world.ccd_path)
+    assert (features["template_restype"].numpy() == GAP).all()
+
+
+def test_empty_alignment_means_no_hits(world, tmp_path, caplog):
+    empty = tmp_path / "empty" / "hmm_output.sto"
+    empty.parent.mkdir()
+    empty.touch()
+    query_set = _query_set(empty)
+    tps = _tps(tmp_path, structure_directory=world.mmcif_directory)
+
+    with caplog.at_level(logging.WARNING):
+        prepare_inference_template_inputs(query_set, TEMPLATE, tps)
+        _, features = _getitem(query_set, tps, world.ccd_path)
+
+    assert (features["template_restype"].numpy() == GAP).all()
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+def test_use_templates_false_gives_empty_features(world, tmp_path):
+    query_set = _query_set(_alignment(world, tmp_path))
+    tps = _tps(
+        tmp_path,
+        metadata_path=world.metadata_path,
+        structure_array_directory=world.structure_array_directory,
+    )
+    dataset, features = _getitem(query_set, tps, world.ccd_path, use_templates=False)
+    assert dataset.template_candidate_provider is None
+    assert (features["template_restype"].numpy() == GAP).all()
+
+
+def test_timed_out_preparation_does_not_fail_the_run(
+    world, tmp_path, monkeypatch, caplog
+):
+    """A job stopped by its timeout is logged; the run goes on without what it would
+    have found."""
+
+    def timed_out(timeout, func, args=(), kwargs=None):
+        raise ti.FunctionTimedOut("", timeout, func, args, kwargs)
+
+    monkeypatch.setattr(ti, "func_timeout", timed_out)
+    query_set = _query_set(_alignment(world, tmp_path))
+    tps = _tps(tmp_path, structure_directory=world.mmcif_directory)
+    with caplog.at_level(logging.WARNING, logger=ti.logger.name):
+        prepare_inference_template_inputs(query_set, TEMPLATE, tps)
+    assert any(
+        f"stopped after {tps.preprocess_timeout} s" in r.getMessage()
+        for r in caplog.records
+    )
+
+    dataset, features = _getitem(query_set, tps, world.ccd_path)
+    assert _candidates(dataset, query_set) == []
+    assert (features["template_restype"].numpy() == GAP).all()
+
+
+# ---------------------------------------------------------------------------
+# Hit tables
+# ---------------------------------------------------------------------------
+
+
+def _m8(path: Path, template_ids) -> Path:
+    n = len(template_ids)
+    pd.DataFrame(
+        {
+            0: [101] * n,
+            1: list(template_ids),
+            **{i: [1] * n for i in range(2, 10)},
+            10: [1e-10 * (i + 1) for i in range(n)],
+            11: [100] * n,
+        }
+    ).to_csv(path, sep="\t", header=False, index=False)
+    return path
+
+
+def test_m8_conversion(world, tmp_path):
+    m8 = _m8(tmp_path / "hits.m8", ["1abc_A", "9zzz_A", "2def_A", "1abc_A", "5mno_A"])
+    query_set = _query_set(m8)
+    before = query_set.model_dump_json()
+    tps = _tps(tmp_path, structure_directory=world.mmcif_directory)
+
+    prepare_inference_template_inputs(query_set, TEMPLATE, tps)
+
+    assert query_set.model_dump_json() == before
+    converted = Path(tps.run_alignment_paths[m8_override_key(m8, TRAINING_QUERY)])
+    assert converted.parent == tps.output_directory / "template_alignments"
+    text = converted.read_text().splitlines()
+    assert text[:2] == [">query", TRAINING_QUERY]
+    assert [line.split("/")[0] for line in text[2::2]] == [
+        ">1abc_A",
+        ">2def_A",
+        ">1abc_A",
+        ">5mno_A",
+    ]
+
+    dataset, _ = _getitem(query_set, tps, world.ccd_path)
+    # The repeated hit is a duplicate; slots keep their order
+    assert _candidates(dataset, query_set) == ["1abc_A", "2def_A", "5mno_A"]
+
+
+def test_budget_counts_structures_not_lookups(world, tmp_path):
+    """A hit of an entry resolved before (1abc has no chain Z) uses no budget."""
+    query_set = _query_set(_m8(tmp_path / "hits.m8", ["1abc_A", "1abc_Z", "2def_A"]))
+    tps = _tps(
+        tmp_path, structure_directory=world.mmcif_directory, max_prepare_resolves=2
+    )
+    prepare_inference_template_inputs(query_set, TEMPLATE, tps)
+
+    dataset, _ = _getitem(query_set, tps, world.ccd_path)
+    assert _candidates(dataset, query_set) == ["1abc_A", "2def_A"]
+
+
+def test_m8_of_several_queries_is_rejected(tmp_path):
+    m8 = _m8(tmp_path / "pdb70.m8", ["1abc_A", "2def_A"])
+    m8.write_text(m8.read_text().replace("101", "102", 1))
+    with pytest.raises(ValueError, match="holds the hits of 2 queries"):
+        prepare_inference_template_inputs(
+            _query_set(m8), TEMPLATE, _tps(tmp_path, fetch_missing_structures=True)
+        )
+
+
+def test_m8_tables_of_other_queries_do_not_collide(world, tmp_path):
+    """Two queries with the same chain and sequence and different hit tables of the
+    same file name get distinct converted alignments, each read by its own query."""
+    (tmp_path / "q1").mkdir()
+    (tmp_path / "q2").mkdir()
+    paths = {
+        "q1": _m8(tmp_path / "q1" / "pdb70.m8", ["1abc_A", "2def_A"]),
+        "q2": _m8(tmp_path / "q2" / "pdb70.m8", ["5mno_A"]),
+    }
+    query_set = InferenceQuerySet.model_validate(
+        {
+            "queries": {
+                name: {
+                    "query_name": name,
+                    "chains": [
+                        {
+                            "molecule_type": "protein",
+                            "chain_ids": ["A"],
+                            "sequence": TRAINING_QUERY,
+                            "template_alignment_file_path": str(path),
+                        }
+                    ],
+                }
+                for name, path in paths.items()
+            }
+        }
+    )
+    tps = _tps(tmp_path, structure_directory=world.mmcif_directory)
+
+    prepare_inference_template_inputs(query_set, TEMPLATE, tps)
+
+    converted = {
+        name: Path(tps.run_alignment_paths[m8_override_key(path, TRAINING_QUERY)])
+        for name, path in paths.items()
+    }
+    assert converted["q1"] != converted["q2"]
+    assert all(path.is_file() for path in converted.values())
+    dataset = _dataset(query_set, tps, world.ccd_path)
+    assert _candidates(dataset, query_set, "q1") == ["1abc_A", "2def_A"]
+    assert _candidates(dataset, query_set, "q2") == ["5mno_A"]
+
+
+# ---------------------------------------------------------------------------
+# Downloads
+# ---------------------------------------------------------------------------
+
+
+def test_skip_rule_and_downloads(world, tmp_path, monkeypatch):
+    """A hit absent from the global index is not downloaded when the cutoff is on
+    or before the index snapshot; without a cutoff it is."""
+    records = [world.records[("1abc", "A")]]
+    index = template_metadata_for(
+        tmp_path, records, SQLiteCCD(world.ccd_path), snapshot_date=date(2026, 10, 24)
+    )
+    alignment = _alignment(world, tmp_path, ("1abc", "2def"))
+    calls = []
+    cif_text = (world.mmcif_directory / "2def.cif").read_text()
+
+    def fetch(pdb_id, file_format):
+        calls.append((pdb_id, file_format))
+        return io.StringIO(cif_text)
+
+    monkeypatch.setattr(ti.rcsb, "fetch", fetch)
+
+    def prepare(template, name):
+        tps = _tps(
+            tmp_path / name,
+            metadata_path=index,
+            structure_array_directory=world.structure_array_directory,
+            fetch_missing_structures=True,
+        )
+        prepare_inference_template_inputs(_query_set(alignment), template, tps)
+        return tps
+
+    prepare(TEMPLATE, "cutoff")
+    assert calls == []
+
+    tps = prepare(TEMPLATE.model_copy(update={"max_release_date": None}), "no_cutoff")
+    assert calls == [("2def", "cif")]
+    assert (tps.run_structure_directory / "2def.cif").read_text() == cif_text
+
+
+@pytest.mark.parametrize("status, memoized", [(404, True), (429, False)])
+def test_download_http_errors(tmp_path, monkeypatch, caplog, status, memoized):
+    """A 404 (an invalid ID) is memoized without a warning; other HTTP errors are
+    logged and tried again."""
+    urls = []
+
+    def get(self, url, **kwargs):
+        urls.append(url)
+        response = requests.Response()
+        response.status_code = status
+        response.url = url
+        return response
+
+    monkeypatch.setattr(requests.Session, "get", get)
+    tps = _tps(tmp_path, fetch_missing_structures=True)
+    tps.run_structure_directory = tmp_path
+    resolver = ti.TemplateStructureResolver(tps, ccd=None, letters=None)
+    ctx = ti._JobCtx(write=None)
+    with caplog.at_level(logging.WARNING, logger=ti.logger.name):
+        for _ in range(2):
+            assert resolver.ensure_entry("9zzz", ctx) is None
+
+    assert len(urls) == (1 if memoized else 2)
+    assert ("cannot be downloaded" in caplog.text) is not memoized
+
+
+# ---------------------------------------------------------------------------
+# Validation
+# ---------------------------------------------------------------------------
+
+
+def test_validation_errors(world, tmp_path):
+    not_hmmer = tmp_path / "plain.a3m"
+    not_hmmer.write_text(f">query\n{TRAINING_QUERY}\n>some_hit\n{TRAINING_QUERY}\n")
+    with pytest.raises(ValueError, match="pdb_seqres"):
+        prepare_inference_template_inputs(
+            _query_set(not_hmmer),
+            TEMPLATE,
+            _tps(tmp_path, structure_directory=world.mmcif_directory),
+        )
+
+
+@pytest.mark.parametrize(
+    "name, match",
+    [("entry.npz", "no longer supported"), ("hits.txt", "unsupported template")],
+)
+def test_alignment_file_format_is_checked(tmp_path, name, match):
+    path = tmp_path / name
+    path.touch()
+    with pytest.raises(ValueError, match=match):
+        prepare_inference_template_inputs(
+            _query_set(path), TEMPLATE, _tps(tmp_path, fetch_missing_structures=True)
+        )
+
+
+# ---------------------------------------------------------------------------
+# Template structures given directly
+# ---------------------------------------------------------------------------
+
+
+def _2q2k_chain_b_sequence() -> str:
+    from openfold3.core.data.io.structure.cif import _load_ciffile
+    from openfold3.core.data.primitives.structure.metadata import (
+        get_asym_id_to_canonical_seq_dict,
+    )
+
+    return get_asym_id_to_canonical_seq_dict(_load_ciffile(MMCIFS / "2q2k.cif"))["B"]
+
+
+def _cif_direct(ccd_path, query, *, chain_ids=None, paths=None, min_score=0.1):
+    """Candidates of template structures given directly, in explicit mode (chain
+    IDs given) or automatic mode."""
+    ccd = SQLiteCCD(ccd_path)
+    try:
+        return build_cif_direct_candidates(
+            ChainTemplateInput(
+                None,
+                query_sequence=query,
+                cif_paths=tuple(paths or (MMCIFS / "2q2k.cif",)),
+                cif_chain_ids=None if chain_ids is None else tuple(chain_ids),
+            ),
+            min_score=min_score,
+            max_hits=4,
+            ccd=ccd,
+            letters=ccd.letters,
+            chain_cache=None,
+            memo=LRUMemo(0),
+        )
+    finally:
+        ccd.close()
+
+
+def test_cif_direct_automatic_mode_selects_matching_chain(template_ccd_sqlite):
+    """Automatic mode picks the chain that matches the query sequence."""
+    query = _2q2k_chain_b_sequence()
+    (candidate,) = _cif_direct(template_ccd_sqlite, query)
+    assert candidate.pdb_id == "2q2k"
+    # Chains B and C are identical; both score 1.0
+    assert candidate.label_chain_id in {"B", "C"}
+    assert candidate.cif_path == MMCIFS / "2q2k.cif"
+    assert candidate.idx_map.shape[0] == len(query)
+
+
+def test_cif_direct_explicit_mode_uses_named_chain(template_ccd_sqlite):
+    candidates = _cif_direct(
+        template_ccd_sqlite, _2q2k_chain_b_sequence(), chain_ids=["C"]
+    )
+    assert [c.label_chain_id for c in candidates] == ["C"]
+
+
+def test_cif_direct_automatic_mode_below_threshold_is_empty(template_ccd_sqlite):
+    assert _cif_direct(template_ccd_sqlite, "W" * 20, min_score=0.9) == []
+
+
+def test_cif_direct_chain_that_cannot_be_cleaned_spares_the_others(
+    template_ccd_sqlite, tmp_path
+):
+    # Residue 5 of chain B gets a component the CCD does not have
+    cif = tmp_path / "1kd8.cif"
+    text = (MMCIFS / "1kd8.cif").read_text()
+    cif.write_text(text.replace(" GLN B 2 5 ", " ZZZZ B 2 5 "))
+    query = "EVKQLEAEVEEIESEVWHLENEVARLEKENAECEA"
+    candidates = _cif_direct(template_ccd_sqlite, query, chain_ids=["A"], paths=[cif])
+    assert [c.label_chain_id for c in candidates] == ["A"]
+
+
+def test_cif_direct_missing_cif_is_skipped(template_ccd_sqlite):
+    candidates = _cif_direct(
+        template_ccd_sqlite,
+        "ACDEFGHIKLMNPQRSTVWY",
+        paths=[Path("/nonexistent/path/does_not_exist.cif")],
+    )
+    assert candidates == []
+
+
+def test_cif_direct_explicit_mode_validation(template_ccd_sqlite, monkeypatch):
+    ccd = SQLiteCCD(template_ccd_sqlite)
+
+    def chain(label):
+        query_set = _query_set(
+            template_cif_paths=[str(MMCIFS / "2q2k.cif")],
+            template_cif_chain_ids=[label],
+        )
+        return query_set.queries["q"].chains[0]
+
+    with pytest.raises(ValueError, match="no protein chain 'Z'"):
+        ti.validate_cif_direct_explicit(chain("Z"), ccd, ccd.letters)
+    ti.validate_cif_direct_explicit(chain("B"), ccd, ccd.letters)
+
+    monkeypatch.setattr(ti, "_align_cif_chain", lambda *args: None)
+    with pytest.raises(ValueError, match="no residue of chain 'B' .* aligns"):
+        ti.validate_cif_direct_explicit(chain("B"), ccd, ccd.letters)

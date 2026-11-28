@@ -110,6 +110,27 @@ CASES = [
 ]
 
 
+# Template path fields the subset yaml may carry. The subset has no template
+# alignments or metadata index, so the test trains without templates.
+_TEMPLATE_PATH_FIELDS = (
+    "template_cache_directory",
+    "template_alignment_db_path",
+    "template_alignment_directory",
+    "template_metadata_path",
+    "template_structures_directory",
+    "template_structure_array_directory",
+    "template_file_format",
+)
+
+
+def _strip_template_paths(config_dict: dict) -> dict:
+    """Removes the template paths of every dataset of a runner config."""
+    for dataset_paths in config_dict.get("dataset_paths", {}).values():
+        for field_name in _TEMPLATE_PATH_FIELDS:
+            dataset_paths.pop(field_name, None)
+    return config_dict
+
+
 def _require_local_subset() -> None:
     """Skip if the local PDB subset hasn't been generated/downloaded yet."""
     missing = [p for p in (RUNNER_YAML, PDB_TRAINING_SET_DIR) if not p.exists()]
@@ -180,7 +201,7 @@ def test_train(case: TrainCase, tmp_path, capsys):
     if RUN_OPENFOLD is None:
         pytest.skip("`run_openfold` console script not found on PATH")
 
-    config_dict = config_utils.load_yaml(RUNNER_YAML)
+    config_dict = _strip_template_paths(config_utils.load_yaml(RUNNER_YAML))
     config_dict["experiment_settings"]["output_dir"] = str(tmp_path)
     if case.overrides:
         config_dict = config_utils.deep_update(config_dict, case.overrides)

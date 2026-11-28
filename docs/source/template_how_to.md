@@ -32,74 +32,79 @@ Requires only template **CIF files**. The system automatically aligns template c
 (11-template-aligment-file-format)=
 ### 1.1. Template Alignment File Format (Alignment-Based Mode)
 
-Template alignments can be provided in either `sto`, `a3m` or `m8` format. Template alignments from the Colabfold server are in `m8` format.
+Template alignments are given as `sto`, `a3m` or `m8` files; `sto` and `a3m` files can also be zstd-compressed (`.sto.zst`, `.a3m.zst`). Template alignments from the Colabfold server are in `m8` format.
+
+```{important}
+**Breaking change.** `sto` and `a3m` template alignments must be hmmsearch/hmmalign output against `pdb_seqres.txt` (the sequences of all PDB polymer chains), with the hit names and descriptions those tools write. The minimal formats accepted by earlier versions (hit names without `/<start>-<end>`, no `length:` token, unaligned `a3m` rows realigned with Kalign) are no longer supported. When the inference inputs are prepared, the first 32 hit rows of each alignment are checked, and a file in another form fails with a `ValueError` that names the file, the reason and the required form. Regenerate such files with hmmsearch/hmmalign, or provide an `m8` hit table instead.
+```
+
+Every hit row names a template chain and its span:
+- `<pdb_id>_<chain_id>/<start>-<end>`: the PDB entry ID (lowercase, as in `pdb_seqres.txt`) and the **author** chain ID of the template chain, and the 1-based span of the row's residues in the full chain sequence. `<end> - <start> + 1` must equal the number of residues in the row.
+- The description contains `length:<N>`, the length of the full chain, and usually `mol:protein`. Rows tagged with another molecule type are skipped; rows without a `mol:` tag are kept.
+
+The first row may be the query. It is recognized by its name, which has no `/<start>-<end>` span and is not a hit name. If present, it must equal the chain's `sequence`; otherwise the chain gets no templates, with a warning. Hits are used in file order. An empty alignment file means no hits.
 
 #### 1.1.1. STO
 
-Files in `sto` format need to contain the fields provided by default by hmmer alignment tools (hmmsearch, hmmalign). These are:
-1. metadata headers: `#=GS <entry id>_<chain id>/<start>-<end> mol:<molecule type>`
-    - `#=GS`: indicates header info
-    - `<entry id>_<chain id>`: entry identifier indicating which structure file to parse (usually PDB entry ID) and chain identifier indicating which chain in this complex is to be used as the template chain
-    - `<start>-<end>`: start and end residue indices (1-indexed) indicating which position of the aligned template sequence with respect to the full template sequence
-    - `mol:<molecule type>`: type of the template molecule, currently only support *protein*
-2. alignment rows: `<entry id>_<chain id>    ALIGNED-SEQUENCE`
-    - `<entry id>_<chain id>`: to match the alignment to the header, may contain /start-end positions but these are not used
-    - `ALIGNED-SEQUENCE`: the actual sequence alignment, may be split across multiple rows
+A Stockholm file as written by hmmsearch (with `-A`) or hmmalign:
+1. one `#=GS <name> DE <description>` line per row, in row order, including the query row if present;
+2. the alignment rows `<name>    ALIGNED-SEQUENCE`, possibly split across several blocks;
+3. a `#=GC RF` line marking the match columns of the query with `x`. Columns without `x` are insertions relative to the query.
 
 ```
 # STOCKHOLM 1.0
 
-#=GS entry1_A/1-100 mol:protein
-#=GS entry2_B/50-150 mol:protein
+#=GS query        DE mol:protein length:14
+#=GS 1abc_A/1-14  DE mol:protein length:120
+#=GS 2xyz_B/50-62 DE mol:protein length:180
 
-entry1_A     MKLLVVDDA--GQKFT
-entry2_B     MK--VVDDARGQGKFT
+query           MKLLVVDDAGQKFT
+1abc_A/1-14     MKLLVVDDAGQKFT
+2xyz_B/50-62    MK-LVVDDAGQKFT
+#=GC RF         xxxxxxxxxxxxxx
 //
 ```
 
-Note that the `sto` parser attempts to derive the query-to-template residue correspondences from the existing alignment. If this is not possible, we realign the template sequences to the provided query sequence using Kalign. More on this in the [template processing explanatory document](template_explanation.md).
+Without the query row, the `query` lines are left out and the hits start at the first row. A file without a `#=GC RF` line, or whose first `#=GS` line does not name the first row, is rejected; a later `#=GS` line out of row order ends the alignment at that row.
 
 #### 1.1.2. A3M
 
-Files in the `a3m` format require the standard fasta format with optional start/end positions:
-1. headers: `><entry ID>_<chain ID>/<start>-<end>`
-    - `<entry id>_<chain id>`: entry identifier indicating which structure file to parse (usually PDB entry ID) and chain identifier indicating which chain in this complex is to be used as the template chain
-    - `<start>-<end>`: *optional*, start and end residue indices (1-indexed) indicating which position of the aligned template sequence with respect to the full template sequence
-2. alignment rows: `ALIGNED-SEQUENCE`
-    - `ALIGNED-SEQUENCE`: the actual sequence, needs to be aligned if the header contains start-end positions, otherwise the unaligned sequence
+An `a3m` file has the same rows in FASTA form:
+1. headers: `><pdb_id>_<chain_id>/<start>-<end> <description>`, with `length:<N>` in the description as above; an optional first record `>query` (or another name without a span) holds the query;
+2. aligned rows: upper-case letters and `-` are the match columns, one per query residue; lower-case letters are insertions relative to the query. Rows must be aligned.
 
 ```
->entry1_A/1-100
-MKLLVVDDA--GQGKFT
->entry2_B/50-150
-MK--VVDDAaRGQGKFT
+>query
+MKLLVVDDAGQKFT
+>1abc_A/1-14 mol:protein length:120
+MKLLVVDDAGQKFT
+>2xyz_B/50-64 mol:protein length:180
+MK-LVVDDAaGQKFTt
 ```
-
-Note that the `a3m` parser attempts to derive the query-to-template residue correspondences from the existing alignment. If this is not possbile, we realign the template sequences to the provided query sequence using Kalign. More on this in the [template processing explanatory document](template_explanation.md).
 
 #### 1.1.3. M8
 
-Files in `m8` format expect the standard BLAST tabular output format with 12 tab-separated columns. We only use columns 1. (`<entry ID>_<chain ID>`), 3. (sequence identity of the template to the query) and 11. (e value). For all columns, see https://linsalrob.github.io/ComputationalGenomicsManual/SequenceFileFormats/.
+Files in `m8` format are tabular hit tables with 12 (or 13) tab-separated columns, as written by BLAST, MMseqs2 or the Colabfold server. One file holds the hits of **one** query chain; a file with the hits of several queries (e.g. ColabFold's combined `pdb70.m8`) is rejected. Column 2 names the template chain as `<pdb_id>_<chain_id>` and column 11 is the e-value, by which the hits are ordered. For all columns, see https://linsalrob.github.io/ComputationalGenomicsManual/SequenceFileFormats/.
 
 ```
-query_A	template_B	85.7	14	2	0	1	14	50	63	1e-05	28.1
-query_A	template_C	71.4	14	4	0	5	18	75	88	2e-03	22.3
+query_A	1abc_A	85.7	14	2	0	1	14	50	63	1e-05	28.1
+query_A	2xyz_C	71.4	14	4	0	5	18	75	88	2e-03	22.3
 ```
 
-Note that since `m8` files do not provide actual alignments, we only use them to identify which structure files to get templates from, retrieve sequences from these structure files and always realign them to the query sequence using Kalign. More on this in the [template processing explanatory document](template_explanation.md).
+The chain IDs in column 2 are read as **label** chain IDs (`label_asym_id`). The hit tables of the Colabfold server name author chain IDs; they are remapped to label chain IDs when the server's results are written.
+
+Since `m8` files contain no alignments, each hit's chain sequence is taken from its structure and aligned to the query with Kalign when the inference inputs are prepared. The result is written as an alignment under `<output_directory>/template_alignments/` and used from then on; the query file and the logged query set keep the `.m8` path. With an explicitly set `output_directory`, the converted alignments are kept after the run; the default template directory, which an inference run creates for itself, is removed after the run when `cleanup_msa_dir` is `true` (see {ref}`Saving MSA outputs <34-saving-msa-outputs>`).
 
 ### 1.2. Template Structure File Format (Alignment-Based Mode)
 
 For alignment-based templates, template structures currently can only be provided in `cif` format. An upcoming release will add support for parsing templates from `pdb` files.
 
-Template structures must be stored in a flat directory structure ([E.g.](https://ftp.ebi.ac.uk/pub/databases/pdb/data/structures/all/mmCIF/)). Tempalte structures are looked up as follows: `{structure_directory}/{template_pdb_id}.{structure_file_format}`.
+When the inference inputs are prepared, the structure of each hit is found as follows:
+1. A hit covered by a {ref}`template metadata index <313-template-metadata-index>` (`metadata_path`) is loaded from the index's structure arrays in `structure_array_directory`.
+2. Any other hit needs its mmCIF file: `<pdb_id>.cif` in your `structure_directory`, then in the run's `<output_directory>/template_structures/`, else a download from RCSB into `<output_directory>/template_structures/`, if `fetch_missing_structures` is set.
+3. The chains of an entry read from its mmCIF file then reuse an existing structure array (in `structure_array_directory`, then in the arrays written for this run), or a structure array is written for this run.
 
-```yaml
-structure_directory: /path/to/pdb/database/mmCIF/
-structure_file_format: cif
-```
-
-> Supported `structure_file_format`: `cif`, `cif.gz`, and `bcif`.
+At most `max_prepare_resolves` (200) structures are parsed or downloaded per template alignment, and the preparation of each alignment stops after `preprocess_timeout` (300 s), keeping the templates found so far. Hits covered by the metadata index need neither. When the index is used and the template date cutoff is on or before the date of the mirror it was built from, a hit the index does not have is skipped without a download. Your own directories are only read; downloads and arrays go to the run's output directory. Structures are never downloaded while the model runs.
 
 **Note:** For {ref}`CIF direct mode <23-cif-direct-templates>`, template CIF files are specified directly in the query JSON without separate structure directories.
 
@@ -144,43 +149,11 @@ Note that when fetching alignments from the Colabfold server, `template_alignmen
 </code></pre>
 </details>
 
-### 2.2. Using Specific Templates (Alignment-Based Mode)
+### 2.2. Template Selection (Alignment-Based Mode)
 
-By default, for alignment-based templates, the template pipeline automatically populates the `template_entry_chain_ids` field with [n templates](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/core/data/pipelines/preprocessing/template.py#L1535) from the alignment, which is then further subset to the [top k templates](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py#L116) during featurization for inference.
+The templates of a chain are selected from its alignment, in file order: rows that are not usable templates (too short, not resolved, released after the date cutoff, ...) are skipped, and the first `n_templates` (4) usable hits are used. The selection rules and their settings are described under {ref}`Template Settings <full-ref-template-settings>`. By default, inference uses only templates released on or before 2021-09-30; set `dataset_config_kwargs.template.max_release_date` in the `runner.yml` to change the date, or to `null` to turn the date filter off.
 
-In an **upcoming release**, we will add support for specifying *specific templates* for the data pipeline to use for featurization. This will be possible through the `template_entry_chain_ids` field:
-
-```
-{
-    "queries": {
-        "example_query": {
-            "chains": [
-                {
-                    "molecule_type": "protein",
-                    "chain_ids": "A",
-                    "sequence": "EXAMPLEPROTEINSEQUENCE",
-                    "template_alignment_file_path": "example_chain_A.sto",
-                    "template_entry_chain_ids": ["entry1_A", "entry2_B", "entry3_A"]
-                },
-            ],
-        }
-    }
-}
-```
-
-Note that the corresponding template IDs need to be present in the provided raw alignment file, so here, IDs `"entry1_A"`, `"entry2_B"`, `"entry3_A"` and corresponding alignments need be present in `example_chain_A.sto` like so:
-
-```
-# STOCKHOLM 1.0
-
-#=GS entry1_A/1-100 mol:protein
-#=GS entry2_B/50-150 mol:protein
-
-entry1_A     MKLLVVDDA--GQKFT
-entry2_B     MK--VVDDARGQGKFT
-entry3_A     MK----DDARGQGKFT
-//
-```
+The `template_entry_chain_ids` field was removed: the template pipeline no longer writes it, and a query that still has it, with any value (`null` included), is an error. To use specific templates, give their structures directly (Section 2.3) or pass an alignment that contains only them.
 
 (23-cif-direct-templates)=
 ### 2.3. CIF Direct Templates (No Alignments Required)
@@ -190,19 +163,17 @@ OpenFold3 supports providing template structures directly as CIF files, includin
 - Quick predictions when you have specific template structures
 - Simplified workflows without external alignment tools
 
-#### How It Works
+Template structures given directly are used in one of two modes, chosen per chain.
 
-In CIF direct mode, the system automatically:
-1. Parses each provided CIF file to extract all chains and their sequences
-2. Aligns each chain sequence to your query sequence using sequence alignment
+#### Automatic Mode
+
+Without `template_cif_chain_ids`, each file is searched for its best chain:
+1. Parses each provided CIF file and extracts its protein chains and their sequences
+2. Aligns each chain sequence to your query sequence with Kalign
 3. Scores each chain by `sequence_identity × coverage`
-4. Selects the best matching chain as the template (if score ≥ minimum threshold)
+4. Keeps the best chain of each file if its score is at least `cif_direct_min_score`
 
-For multi-chain CIF files, only the best matching chain per file is used.
-
-#### Usage Example
-
-Specify `template_cif_paths` instead of `template_alignment_file_path` in your query JSON:
+The kept chains are ranked by score, and the first `n_templates` (4) are used.
 
 ```json
 {
@@ -229,135 +200,95 @@ Specify `template_cif_paths` instead of `template_alignment_file_path` in your q
 - [Homomer with direct CIF templates](https://github.com/aqlaboratory/openfold-3/blob/main/examples/example_inference_inputs/query_homomer_with_direct_cif_templates.json)
 - [Multimer with direct CIF templates](https://github.com/aqlaboratory/openfold-3/blob/main/examples/example_inference_inputs/query_multimer_with_direct_cif_templates.json)
 
-#### Configuration
-
-Adjust the minimum score threshold for chain selection in your `runner.yml`:
+Adjust the minimum score in your `runner.yml`:
 
 ```yaml
 template_preprocessor_settings:
   cif_direct_min_score: 0.1  # Default: 0.1 (seq_identity × coverage)
 ```
 
-Only chains with a score (sequence identity × coverage) above this threshold will be considered as valid templates.
+#### Explicit Mode
+
+With `template_cif_chain_ids`, you name the chain of every file, by its **label** chain ID (`label_asym_id`). The named chains are used as templates in the given order, with no score threshold and no ranking; Kalign only pairs their residues with the query residues. At most 4 files can be given this way.
+
+```json
+"template_cif_paths": ["templates/1dgc.cif", "templates/1ysa.cif"],
+"template_cif_chain_ids": ["A", "C"]
+```
+
+The two modes cannot be mixed in one chain: a chain ID list must name a chain for every file (no `null` entries). These inputs are rejected with a `ValueError`:
+- `template_cif_chain_ids` with `null` entries, or without `template_cif_paths`;
+- a different number of chain IDs and files;
+- more than 4 files with chain IDs;
+- a named chain that is not a protein chain of its file, or that has no residue aligning to the query (checked when the inputs are prepared, naming the file).
 
 #### Important Notes
 
 - The `template_cif_paths` field is **mutually exclusive** with `template_alignment_file_path` - you must use one or the other, not both
 - Template structures must be in CIF format; gzip-compressed `.cif.gz` files are supported
 - Currently supported for protein chains only
-- For multi-chain CIF files, the system automatically selects the best matching chain per file
+- No release date cutoff applies to template structures given directly
 
 (3-optimizations-for-high-throughput-workflows)=
 ## 3. Optimizations for High-Throughput Workflows
 
 **Note:** The optimizations described in this section apply to **alignment-based templates**. If you're using {ref}`CIF direct templates <23-cif-direct-templates>`, the workflow is already simplified and these preprocessing steps are not necessary.
 
-For high-throughput use cases with alignment-based templates, where a large number of structures are to be predicted, template processing can take a significant amount of time even with the built-in {doc}`deduplication utility <template_explanation>` we have for template alignment and structure processing. To avoid having to spend GPU compute on data transformations, we provide separate template preprocessing scripts to generate the necessary inputs from which template featurization can run efficiently in a subsequent job without being a bottleneck to the model forward pass.
+For high-throughput use cases with alignment-based templates, where a large number of structures are to be predicted, parsing and downloading template structures can take a significant amount of time, even though each template alignment is prepared once per run and each template structure once per preparation process. A template metadata index of a local PDB mirror, with its structure arrays, removes this work: hits it covers are selected from the index and loaded from their arrays without parsing any structure file.
 
-### 3.1. Template Alignment Preprocessing
+### 3.1. Template Data Preprocessing
 
 A recommended workflow for providing template data for very large datasets is the following:
 1. Compute {ref}`template alignments <311-precomputed-template-alignments>`.
-2. [Download the default Jackhmmer and HHblits alignment databases](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/snakemake_msa/download_of3_databases.py) 
-3. [Download the PDB](https://ftp.ebi.ac.uk/pub/databases/pdb/data/structures/all/mmCIF/) or other template structure dataset locally.
-4. Precompute the {ref}`template precache <312-template-precache>` from template structures to speed up template cache precomputation.
-5. Precompute the {ref}`template cache <313-template-cache>` from template alignments and the template precache.
-6. Preparse the {ref}`template structures <32-template-structure-preprocessing>` into template structure arrays.
+2. [Download the PDB](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/snakemake_msa/download_of3_databases.py) or other template structure dataset locally, as a flat directory of `<pdb_id>.cif` files.
+3. Build a {ref}`CCD SQLite <312-ccd-sqlite>` from the matching Chemical Component Dictionary.
+4. Build the {ref}`template structure arrays and metadata index <313-template-metadata-index>` from the structures.
 
-This workflow produces a set of *template cache entries* and *preparsed template structures* for on-the-fly data processing that happens concurrently with the model forward pass. Each of these steps are detailed below.
+This workflow produces a *template metadata index* and *template structure arrays* for on-the-fly data processing that happens concurrently with the model forward pass. Each of these steps are detailed below. The template cache entries and template precache of earlier versions were removed, together with their preprocessing scripts.
 
 (311-precomputed-template-alignments)=
 #### 3.1.1. Precomputed Template Alignments
 
 Our template processing pipeline accepts MSAs generated from our {doc}`OF3-style MSA pipeline <precomputed_msa_generation_how_to>` or from other workflows as long as they are in one of the {ref}`expected formats <11-template-aligment-file-format>`.
 
-(312-template-precache)=
-#### 3.1.2. Template Precache
+(312-ccd-sqlite)=
+#### 3.1.2. CCD SQLite
 
-We found that preprocessing template alignments for large datasets can take a long time, partly due to the requirement to parse template structures so we can correspond them to the template alignment sequences. We provide a [preprocessing script](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/preprocess_template_alignments_precache_of3.py) that compresses template structure files into metadata files which we call *template precache entries*, containing the release date and a mapping from chain `asym_id` identifiers to their canonical sequences denoted in the structure file:
-
-```python
-{
-    'release_date': <datetime.datetime>,
-    'chain_id_seq_map': 
-    {
-        '<chain ID>': '<canonical sequence>',
-        '<chain ID>': '<canonical sequence>',
-        <...>
-    },
-}
-```
-
-You can run this script using:
-```
-python preprocess_template_alignments_precache_of3.py \
-    --runner_yaml <path/to/runner.yml>
-```
-
-with runner.yml like this:
+Template structures are cleaned with the Chemical Component Dictionary (CCD), and their sequences use the one-letter codes it defines. The [CCD SQLite builder](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/build_ccd_sqlite.py) stores a `components.cif` in one SQLite file that every process reads lazily:
 
 ```
+python build_ccd_sqlite.py \
+    --components-cif <path/to/components.cif> \
+    --source-date <YYYY-MM-DD> \
+    --output-path <path/to/components.YYYY-MM-DD.sqlite>
+```
+
+Use the `components.cif` released with your PDB mirror. Set the output as `dataset_config_kwargs.ccd_file_path` to use it at inference; without it, Biotite's bundled CCD is used.
+
+(313-template-metadata-index)=
+#### 3.1.3. Template Structure Arrays and Metadata Index
+
+The [template metadata builder](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/build_template_metadata.py) parses every entry of the mirror once and writes, for each protein chain, its structure array and a record of its release date, chain IDs, sequence and resolved residues:
+
+```
+python build_template_metadata.py \
+    --mmcif-directory <path/to/pdb_mmcif> \
+    --snapshot-date <YYYY-MM-DD> \
+    --ccd-file <path/to/components.YYYY-MM-DD.sqlite> \
+    --structure-array-directory <path/to/new/template_structure_arrays> \
+    --output-path <path/to/template_metadata.YYYY-MM-DD.sqlite> \
+    --n-processes 64
+```
+
+where `--snapshot-date` is the date the mirror was copied, which must also appear in the index's file name. Neither output may exist yet. Then point the inference run at both:
+
+```yaml
 template_preprocessor_settings:
-  n_processes: 4
-  chunksize: 1
-  structure_directory: <path/to/template/structures>
-  structure_file_format: "cif"
-  precache_directory: <path/to/output/precache>
+  metadata_path: <path/to/template_metadata.YYYY-MM-DD.sqlite>
+  structure_array_directory: <path/to/template_structure_arrays>
 ```
 
-Using these files instead of the raw structure files during template cache creation drastically speeds up processing. For the full PDB we observed a reduction of template processing runtimes from *120 hours without a template precache* to *3 hours with a template precache* (including precache computation time) when running template cache creation on 250 parallel processes.
-
-(313-template-cache)=
-#### 3.1.2. Template Cache
-
-Under the hood, the OF3 inference pipeline uses a preprocessed version of the template alignments during online data processing, which we call the *template cache*. In short, each unique sequence in the inference query set gets its own template cache entry and each of these cache entries contain processed and validated template alignment data:
-
-```python
-{
-    '<template entry ID>_<template chain ID>': {
-        'index': <int>,
-        'release_date': <datetime.datetime>,
-        'idx_map': <np.array>
-    },
-    '<template entry ID>_<template chain ID>': {
-        'index': <int>,
-        'release_date': <datetime.datetime>,
-        'idx_map': <np.array>
-    },
-}
-```
-
-You can read more about what template cache entry files contain, how they are generated and why we do this preprocesing in the {doc}`template explanatory document <template_explanation>`. 
-
-By default, the inference pipeline automatically generates the template cache entries. However, for larger datasets, we provide a [template alignment preprocesing script](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/preprocess_template_alignments_new_of3.py), which preprocesses the template alignments (and optionally the template structures). Below is an example run script:
-
-```
-python preprocess_template_alignments_new_of3.py \
-    --input_set_path <path/to/input/query.json> \
-    --input_set_type "predict" \
-    --runner_yaml <path/to/runner.yml> \
-    --output_directory <path/to/output/directory>
-```
-
-where `input_set_path` is the inference query.json, `runner_yaml` contains the preprocessing configuration and `output_directory` receives all outputs:
-
-```
-<output_directory>/
-├── query.json                            # the input query set (same file name), with template information
-├── template_preprocessor_settings.json   # settings used for this run
-└── template_cache/                       # template cache entries
-```
-
-An example `runner_yaml`:
-
-```
-template_preprocessor_settings:
-  n_processes: 4  
-  chunksize: 1
-  precache_directory: <path/to/precache>
-```
-
-This script runs 4 parallel processes to preprocesse the template alignments specified under the `template_alignment_file_path` field of each chain in the inference query json, using the template structures precached at the path given by `precache_directory`, and writes the template cache to `<output_directory>/template_cache`. If precaching was not done, you can run processing from the raw structures by specifying them under the `structure_directory` field and dropping `precache_directory`. `output_directory`, `cache_directory` and `log_directory` in the YAML are ignored in favor of `--output_directory`; `precache_directory` and `structure_array_directory` are used when given.
+Hits the index does not cover (e.g. entries released after the snapshot) are still parsed from local structures or downloaded, and kept in a run-local index under the output directory, unless the template date cutoff is on or before the snapshot date: then they are skipped without a download, since every entry released by then is in the index or was left out by its builder. The index and the arrays are only read.
 
 (32-template-structure-preprocessing)=
 ### 3.2. Template Structure Preprocessing
@@ -379,7 +310,7 @@ template_preprocessor_settings:
   structure_directory: <path/to/template/structures>
   structure_file_format: "cif"
   structure_array_directory: <path/to/output/structure/arrays>
-  ccd_file_path: <optional/path/to/ccd/file>
+  ccd_file_path: <optional/path/to/components.sqlite>
 ```
 
-where a CCD file can be optionally provided if the template structures contain custom ligands or other chemical components. The script writes `<structure_array_directory>/<entry_id>/<entry_id>_<chain_id>.npz` for every chain of the requested molecule types, plus a `chain_id_to_moltype.npz` per entry that maps its chains to molecule types. Template precache creation reads this map and skips entries without one, so keep it with the arrays.
+where a {ref}`CCD SQLite <312-ccd-sqlite>` can be optionally provided if the template structures contain custom ligands or other chemical components. The script writes `<structure_array_directory>/<entry_id>/<entry_id>_<chain_id>.npz` for every chain of the requested molecule types, plus a `chain_id_to_moltype.npz` per entry that maps its chains to molecule types; keep it with the arrays. These arrays have no metadata index; to use a local mirror without parsing at inference, build the arrays and the index together as in {ref}`Section 3.1.3 <313-template-metadata-index>` instead.

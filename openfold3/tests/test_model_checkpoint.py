@@ -71,6 +71,11 @@ class TestOF3ModelCheckpointing:
     ):
         test_dummy_file = tmp_path / "test.json"
         test_dummy_file.write_text("test")
+        # Only the paths are checked when the config is read
+        template_store = tmp_path / "pdb_full.sqlite"
+        template_metadata = tmp_path / "template_metadata.sqlite"
+        template_store.touch()
+        template_metadata.touch()
         test_yaml_str = textwrap.dedent(f"""\
             model_update:
                 presets:
@@ -105,7 +110,8 @@ class TestOF3ModelCheckpointing:
                     target_structure_file_format: npz
                     dataset_cache_file: {test_dummy_file}
                     reference_molecule_directory: {tmp_path}
-                    template_cache_directory: {tmp_path}
+                    template_alignment_db_path: {template_store}
+                    template_metadata_path: {template_metadata}
                     template_structure_array_directory: {tmp_path}
                     template_structures_directory: null
                     template_file_format: pkl

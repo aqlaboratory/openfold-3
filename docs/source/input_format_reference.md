@@ -90,10 +90,7 @@ MSA usage toggles (`use_msas`, `use_main_msas`, `use_paired_msas`) are set at th
     "sequence": "PVLSCGEWQCL",
     "main_msa_file_paths": "/absolute/path/to/main_msas",
     "paired_msa_file_paths": "/absolute/path/to/paired_msas",
-    "template_alignment_file_path": "/absolute/path/to/template_msa",
-    "template_entry_chain_ids": ["entry1_A", "entry2_B", "entry3_A"],
-    "template_cif_paths": ["/path/to/template1.cif", "/path/to/template2.cif"],
-    "template_cif_chain_ids": ["A", null],
+    "template_alignment_file_path": "/absolute/path/to/template_alignment.sto"
   }
   ```
 
@@ -127,28 +124,27 @@ MSA usage toggles (`use_msas`, `use_main_msas`, `use_paired_msas`) are set at th
     - If using the ColabFold MSA server, this field is automatically populated and will **override any user-provided path**.
 
   - `template_alignment_file_path` *(str, optional, default = null)*
-    - Path to template alignment file for this chain.
-    - Use this field only when running inference with **precomputed alignments**. See the {doc}`Running with Templates Documentation <template_how_to>` for details.
+    - Path to template alignment file for this chain: a `.sto`, `.sto.zst`, `.a3m` or `.a3m.zst` alignment (hmmsearch/hmmalign output against `pdb_seqres.txt`), or an `.m8` hit table with the hits of this chain only.
+    - Use this field only when running inference with **precomputed alignments**. See the {doc}`Running with Templates Documentation <template_how_to>` for the required format.
+    - Any other file type is an error, including the template cache entry `.npz` files of earlier versions; give the raw alignment instead.
     - If using the ColabFold MSA server, this field is automatically populated and will **override any user-provided path**.
 
-  - `template_entry_chain_ids` *(str, optional, default = null)*
-    - !!! Currently, only populated automatically !!!
-    - A list of template PDB entry + chain IDs to use for this chain.
-    - Use this field only when running inference with **precomputed alignments**. See the {doc}`Running with Templates Documentation <template_how_to>` for details.
-    - If using the ColabFold MSA server, this field is automatically populated and will **override any user-provided path**.
+  - `template_entry_chain_ids`
+    - Removed: the templates of a chain are selected from its template alignment. A query that still has this field, with any value (`null` included), is an error; to use specific templates, give their structures in `template_cif_paths`.
 
   - `template_cif_paths` *(list[str], optional, default = null)*
     - List of paths to CIF files, including gzip-compressed `.cif.gz` files, to use as templates for this chain. Compressed files are read directly and do not need to be decompressed first.
     - Enables **CIF-direct template mode**, which parses templates directly from CIF files without requiring pre-computed alignments.
     - Alignments are computed on-the-fly using Kalign.
     - This is useful when you have known template structures but no pre-computed MSA/template alignments.
-    - Example: `["/path/to/template1.cif.gz", "/path/to/template2.cif"]`
+    - Without `template_cif_chain_ids` (automatic mode), the best matching chain of each file is used if its sequence identity × coverage is at least `cif_direct_min_score`, and the best `n_templates` files are kept.
+    - Example: `["/path/to/template1.cif", "/path/to/template2.cif"]`
 
-  - `template_cif_chain_ids` *(list[str | null], optional, default = null)*
-    - List of chain IDs to use from each corresponding CIF file in `template_cif_paths`.
-    - Must have the same length as `template_cif_paths` if provided.
-    - Use `null` for a specific entry to let the parser automatically select the best-matching chain.
-    - Example: `["A", null, "B"]` - uses chain A from the first CIF, auto-selects from the second, and uses chain B from the third.
+  - `template_cif_chain_ids` *(list[str], optional, default = null)*
+    - The label chain ID to use from each corresponding CIF file in `template_cif_paths` (explicit mode): the named chains are used in the given order, with no score threshold.
+    - Must have the same length as `template_cif_paths`, name a chain for every file (`null` entries are an error), and be given for at most 4 files.
+    - Example: `["A", "C", "B"]` - uses chain A from the first CIF, chain C from the second and chain B from the third.
+    - A named chain that is not a protein chain of its file, or has no residue aligning to the query, is an error when the inputs are prepared.
 
   ### 3.2. RNA Chains
 
@@ -357,6 +353,13 @@ Below is a complete example of an input JSON file specifying a single bioassembl
     }
 }
 ```
+
+A custom CCD is runner configuration, not an input-query field. The
+`dataset_config_kwargs.ccd_file_path` value, a CCD SQLite built with
+`scripts/data_preprocessing/build_ccd_sqlite.py`, is used by template processing and by
+automatic covalent leaving-atom inference. It does not replace Biotite's preprocessed
+BinaryCIF source used to construct query molecules; every query `ccd_codes` value must
+therefore already be available to that source.
 
 Additional example input JSON files can be found here:
 - [Single-chain protein (monomer)](../../examples/example_inference_inputs/query_ubiquitin.json): Ubiquitin (PDB: 1UBQ)
