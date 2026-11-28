@@ -27,6 +27,7 @@ from biotite.structure import AtomArray
 from biotite.structure.io.pdbx import CIFFile
 
 from openfold3.core.data.io.structure.atom_array import read_atomarray_from_npz
+from openfold3.core.data.io.structure.ccd_sqlite import CCDLike
 from openfold3.core.data.io.structure.cif import SkippedStructure, parse_mmcif
 from openfold3.core.data.primitives.featurization.structure import get_token_starts
 from openfold3.core.data.primitives.quality_control.logging_utils import (
@@ -437,7 +438,7 @@ def clean_template_atom_array(
     atom_array_template_assembly: AtomArray,
     cif_file: CIFFile,
     template_chain_id: str | None,
-    ccd: CIFFile,
+    ccd: CCDLike,
 ) -> AtomArray:
     """Cleans up the template atom array for the given chain.
 
@@ -450,8 +451,8 @@ def clean_template_atom_array(
             The parsed CIF file of the template structure.
         template_chain_id (str):
             The chain ID of the template chain.
-        ccd (CIFFile):
-            The parsed CCD file.
+        ccd (CCDLike):
+            The CCD.
 
     Returns:
         AtomArray:
@@ -469,10 +470,18 @@ def clean_template_atom_array(
     atom_array_template = remove_waters(atom_array_template)
     atom_array_template = remove_hydrogens(atom_array_template)
     atom_array_template = remove_non_CCD_atoms(atom_array_template, ccd)
-    # TODO: add flag to turn off atom check assert/error when introduced
-    atom_array_template = add_unresolved_atoms(
-        atom_array_template, get_cif_block(cif_file), ccd
-    )
+    # A chain left without atoms is returned empty; callers leave such chains out
+    if len(atom_array_template) == 0:
+        return atom_array_template
+    # A file without entity_poly_seq (a predicted model) is taken as fully modeled
+    cif_block = get_cif_block(cif_file)
+    if "entity_poly_seq" in cif_block:
+        # TODO: add flag to turn off atom check assert/error when introduced
+        atom_array_template = add_unresolved_atoms(
+            atom_array_template,
+            cif_block,
+            ccd,  # type: ignore[arg-type]  # only indexed as ccd[comp_id]
+        )
 
     return atom_array_template
 

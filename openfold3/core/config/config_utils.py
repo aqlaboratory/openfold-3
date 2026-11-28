@@ -113,3 +113,10 @@ def is_path_none(value: str | Path | None) -> Path | None:
 
 FilePathOrNone = Annotated[FilePath | None, BeforeValidator(is_path_none)]
 DirectoryPathOrNone = Annotated[DirectoryPath | None, BeforeValidator(is_path_none)]
+
+
+CCD_SQLITE_BUILD_HINT = (
+    "Build one with scripts/data_preprocessing/build_ccd_sqlite.py from "
+    "components.cif and set its .sqlite path, or leave the field unset to use "
+    "biotite's bundled CCD."
+)

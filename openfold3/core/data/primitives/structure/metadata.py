@@ -23,6 +23,7 @@ from biotite.structure import BondType
 from biotite.structure.info.bonds import BOND_TYPES
 from biotite.structure.io.pdbx import BinaryCIFFile, CIFBlock, CIFCategory, CIFFile
 
+from openfold3.core.data.io.structure.ccd_sqlite import CCDLike
 from openfold3.core.data.primitives.structure.labels import (
     get_chain_to_entity_dict,
 )
@@ -163,7 +164,7 @@ def get_cif_block(cif_file: CIFFile) -> CIFBlock:
 
 
 def get_entity_to_canonical_seq_dict(
-    cif_data: CIFBlock, multi_letter_res_to_X: bool = True, ccd: CIFFile | None = None
+    cif_data: CIFBlock, multi_letter_res_to_X: bool = True, ccd: CCDLike | None = None
 ) -> dict[int, str]:
     """Get a dictionary mapping entity IDs to their canonical sequences.
 
@@ -174,8 +175,8 @@ def get_entity_to_canonical_seq_dict(
             Whether to replace residues that map to multiple one-letter codes with 'X',
             which can be necessary to keep a 1:1 correspondence of MSA-residue features
             downstream. An example for this are GFP chromophores. Defaults to True.
-        ccd (CIFFile | None):
-            The parsed chemical component dictionary (CCD). Only necessary if
+        ccd (CCDLike | None):
+            The chemical component dictionary (CCD). Only necessary if
             `multi_letter_res_to_X` is True.
 
     Returns:
@@ -196,6 +197,7 @@ def get_entity_to_canonical_seq_dict(
 
     if not multi_letter_res_to_X:
         return entity_to_canonical_seq_dict
+    assert ccd is not None  # checked above
 
     # Check if there is any entity that has multi-letter residues
     entity_to_3l_dict = get_entity_to_three_letter_codes_dict(cif_data)
@@ -247,7 +249,7 @@ def get_chain_to_canonical_seq_dict(
     atom_array: struc.AtomArray,
     cif_data: CIFBlock,
     multi_letter_res_to_X: bool = True,
-    ccd: CIFFile | None = None,
+    ccd: CCDLike | None = None,
 ) -> dict[int, str]:
     """Get a dictionary mapping chain IDs to their canonical sequences.
 
@@ -262,8 +264,8 @@ def get_chain_to_canonical_seq_dict(
             which can be necessary to keep a 1:1 correspondence of sequence-residue
             features downstream. An example for this are GFP chromophores. Defaults to
             True.
-        ccd (CIFFile | None):
-            The parsed chemical component dictionary (CCD). Only necessary if
+        ccd (CCDLike | None):
+            The chemical component dictionary (CCD). Only necessary if
             `multi_letter_res_to_X` is True.
     """
     entity_to_seq_dict = get_entity_to_canonical_seq_dict(
@@ -284,7 +286,7 @@ def get_chain_to_canonical_seq_dict(
 def get_asym_id_to_canonical_seq_dict(
     cif_file: CIFFile | BinaryCIFFile,
     multi_letter_res_to_X: bool = False,
-    ccd: CIFFile | None = None,
+    ccd: CCDLike | None = None,
 ) -> dict[str, str]:
     """Get a dictionary mapping asym IDs to their canonical sequences.
 
@@ -296,8 +298,8 @@ def get_asym_id_to_canonical_seq_dict(
             which can be necessary to keep a 1:1 correspondence of sequence-residue
             features downstream. An example for this are GFP chromophores. Defaults to
             False.
-        ccd (CIFFile | None):
-            The parsed chemical component dictionary (CCD). Only necessary if
+        ccd (CCDLike | None):
+            The chemical component dictionary (CCD). Only necessary if
             `multi_letter_res_to_X` is True.
 
     Returns:

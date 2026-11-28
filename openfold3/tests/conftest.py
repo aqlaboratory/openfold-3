@@ -6,6 +6,7 @@ import platform
 import random
 import warnings
 from dataclasses import asdict, dataclass
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -329,6 +330,95 @@ def ensure_biotite_ccd(request):
 def biotite_ccd_wrapper():
     """Cache CCD wrapper fixture for tests that need it."""
     return BiotiteCCDWrapper()
+
+
+# ---------------------------------------------------------------------------
+# Template pipeline: the CCD SQLite and the metadata index
+# ---------------------------------------------------------------------------
+
+TEST_CCD_EXCERPT = (
+    Path(__file__).parent / "test_data" / "ccd" / "components.excerpt.cif"
+)
+#: Source date written to the test CCD SQLite (a fixed test value)
+TEST_CCD_SOURCE_DATE = date(2026, 2, 24)
+
+
+@pytest.fixture(scope="session")
+def template_ccd_sqlite(tmp_path_factory) -> Path:
+    """CCD SQLite built once per session from the committed CCD excerpt."""
+    # compression.zstd is in the standard library from Python 3.14
+    pytest.importorskip("compression.zstd")
+    from openfold3.core.data.io.structure.ccd_sqlite import write_ccd_sqlite
+
+    path = tmp_path_factory.mktemp("ccd") / "components.excerpt.sqlite"
+    write_ccd_sqlite(TEST_CCD_EXCERPT, path, source_date=TEST_CCD_SOURCE_DATE)
+    return path
+
+
+#: Fixture entries of the session template metadata index: the 1fdl template
+#: structures and a few mmCIFs of test_data/mmcifs
+TEMPLATE_FIXTURE_MMCIFS = ("1ubq", "1kd8", "2q2k", "5kc1")
+TEMPLATE_FIXTURE_1FDL_DIR = (
+    Path(__file__).parent
+    / "test_data"
+    / "template_preprocessing"
+    / "1fdl"
+    / "template_structures"
+)
+#: Snapshot date of the session template metadata index (a fixed test value)
+TEMPLATE_FIXTURE_SNAPSHOT_DATE = date(2026, 10, 15)
+
+
+@dataclass(frozen=True)
+class TemplateMetadataFixture:
+    """The session template metadata index and the files it was built from."""
+
+    mmcif_directory: Path
+    structure_array_directory: Path
+    metadata_path: Path
+    ccd_path: Path
+
+
+@pytest.fixture(scope="session")
+def template_metadata_fixture(
+    tmp_path_factory, template_ccd_sqlite
+) -> TemplateMetadataFixture:
+    """Structure arrays and a template metadata index, built once per session.
+
+    The fixture mmCIFs are copied into a flat mirror and processed by the metadata
+    builder (one process), with the session CCD SQLite.
+    """
+    import gzip
+    import shutil
+
+    from scripts.data_preprocessing.build_template_metadata import (
+        build_template_metadata,
+    )
+
+    root = tmp_path_factory.mktemp("template_metadata")
+    mirror = root / "mmcifs"
+    mirror.mkdir()
+    for pdb_id in TEMPLATE_FIXTURE_MMCIFS:
+        shutil.copy(
+            Path(__file__).parent / "test_data" / "mmcifs" / f"{pdb_id}.cif",
+            mirror / f"{pdb_id}.cif",
+        )
+    for path in sorted(TEMPLATE_FIXTURE_1FDL_DIR.glob("*.cif.gz")):
+        with gzip.open(path, "rb") as src:
+            (mirror / path.name.removesuffix(".gz")).write_bytes(src.read())
+
+    snapshot = TEMPLATE_FIXTURE_SNAPSHOT_DATE.isoformat()
+    arrays = root / "template_structure_arrays" / snapshot
+    metadata_path = root / f"template_metadata.v1.{snapshot}.sqlite"
+    build_template_metadata(
+        mmcif_directory=mirror,
+        snapshot_date=TEMPLATE_FIXTURE_SNAPSHOT_DATE,
+        ccd_file=template_ccd_sqlite,
+        structure_array_directory=arrays,
+        output_path=metadata_path,
+        n_processes=1,
+    )
+    return TemplateMetadataFixture(mirror, arrays, metadata_path, template_ccd_sqlite)
 
 
 @pytest.fixture(scope="module")
