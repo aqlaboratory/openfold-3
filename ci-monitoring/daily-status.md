@@ -2098,3 +2098,26 @@ Both Brev CUDA legs failed tonight on the exact "build failed" message (`instanc
 | test-pixi-amd | **SKIPPED** | — | same guard |
 
 Expected skip on the secondary slot (intended for other repos, not `aqlaboratory/openfold-3`) — same pattern as every prior night in this log. Does not affect the day's coverage line above (based on the primary slot, run #419, per this log's established convention).
+
+## 2026-11-29
+
+### Run #421 — primary nightly (schedule `17 3 * * *`, main @ `5f59472` (unchanged since 11-28), [46220054398](https://github.com/aqlaboratory/openfold-3/actions/runs/46220054398))
+
+| Job | State | Duration | Notes |
+|-----|-------|----------|-------|
+| test-pixi-cuda-brev (openfold3-cuda12) | **FAILED** | 5m1s (`start-brev-runner` / "Create Brev runner" step, 03:22:35–03:27:22) | `runner-34q4jext: instance 4490a3lo9 failed: build failed` → `1/1 instance(s) failed to become ready` → `subprocess.CalledProcessError: Command '['brev', 'create', 'runner-34q4jext', ...]' returned non-zero exit status 1.` Same "build failed" signature as 11-27/11-28. Does not match `aws-outage-failures.md`'s `aws-capacity` signature (`InsufficientInstanceCapacity`, absent). `test-openfold-docker-pixi` never ran (**SKIPPED**, gated behind the failed `start-brev-runner`). unclassified — see test-failures.md. |
+| test-pixi-cuda-brev (openfold3-cuda13) | **FAILED** | 5m2s (`start-brev-runner` / "Create Brev runner" step, 03:22:44–03:27:22) | `runner-1wvimgib: instance nrl1zu5pb failed: build failed` → identical cascade to cuda12 tonight, on a separate instance, within ~1s of cuda12's own failure. `test-openfold-docker-pixi` never ran (**SKIPPED**). unclassified — see test-failures.md. |
+| test-pixi-amd (openfold3-rocm7) | **PASSED** | 34m52s | `test-openfold-docker-pixi-amd` 03:22:36–03:57:07 (job 03:22:22–03:57:14). |
+
+**2026-11-29: 1/3 passed · 0 skipped · 0 queued · 2 need attention**
+
+Fourth occurrence of the exact Brev `instance ... failed: build failed` signature in the past ~3 nights (11-27 ×1 scheduled + ×2 same-day manual dispatch, 11-28 ×2, now 11-29 ×2), hitting both cuda12 and cuda13 again as on 11-28. Main unchanged at `5f59472` since 11-28, so this is not attributable to a code change landing tonight. Still does not match the `aws-capacity` signature (`InsufficientInstanceCapacity`, absent) or `gpu-unavailable`, so both failures stay `unclassified` rather than moving to `aws-outage-failures.md`. The AMD `rocm7` leg was unaffected, passing clean in 34m52s, comfortably inside its `timeout-minutes: 60` cap. Note: a fourth job in this run, `test-pixi-amd (openfold3-rocm10)` (not one of this log's three tracked jobs), also passed tonight, 03:57:16–04:40:52 — not counted in the coverage line above per this log's established scope. No new entries required in `aws-outage-failures.md` tonight; both non-passes are recorded in `test-failures.md`.
+
+### Run #422 — secondary nightly (schedule `17 4 * * *`, main @ `5f59472` (unchanged), [46224432397](https://github.com/aqlaboratory/openfold-3/actions/runs/46224432397))
+
+| Job | State | Duration | Notes |
+|-----|-------|----------|-------|
+| test-pixi-cuda-brev | **SKIPPED** | — | `if:` guard: `github.event_name != 'schedule' \|\| (vars.RUN_NIGHTLY == 'true' && github.event.schedule == vars.NIGHTLY_CRON)` evaluated false on this slot (`17 4 * * *`) — job-level skip before matrix expansion |
+| test-pixi-amd | **SKIPPED** | — | same guard |
+
+Expected skip on the secondary slot (intended for other repos, not `aqlaboratory/openfold-3`) — same pattern as every prior night in this log. Does not affect the day's coverage line above (based on the primary slot, run #421, per this log's established convention).
