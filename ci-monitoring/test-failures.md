@@ -1207,3 +1207,29 @@ Both Brev CUDA legs failed tonight on the exact `instance ... failed: build fail
 Fourth occurrence of the exact `instance ... failed: build failed` Brev signature in roughly 3 nights now (11-27 ×1 scheduled + ×2 same-day manual dispatch, 11-28 ×2, now 11-29 ×2) — six total failed legs across four separate runs, each on its own distinct Brev instance ID. Tonight's two failures landed within ~1 second of each other (03:27:21 cuda12, 03:27:21–22 cuda13), the tightest clustering yet, reinforcing that this is a shared upstream Brev-side fault rather than independent coincidences. Main unchanged at `5f59472` since 11-28, ruling out a code-side cause. Still does not match the `aws-capacity` signature (`InsufficientInstanceCapacity`, absent in every occurrence) or `gpu-unavailable`, so it stays `unclassified` rather than moving to `aws-outage-failures.md`. The AMD `rocm7` leg was unaffected, passing clean in 34m52s, comfortably inside its `timeout-minutes: 60` cap. **Flagged for a human:** this signature has now persisted across 3 consecutive nightly runs plus one same-day manual dispatch (6 failed legs total, 11-27 through 11-29) — this reads as an active, ongoing incident with the `g5.4xlarge`/`g6.4xlarge` Brev instance build pipeline that needs direct attention from whoever manages the Brev/OMSF-Brev account, not just continued logging here.
 
 ---
+
+## 2026-11-30
+
+**Cause:** `unclassified` × 2 — both Brev CUDA legs failed at `start-brev-runner` with the same `instance ... failed: build failed` message seen every night since 11-27. AMD `rocm7` passed clean.
+
+- **Run ID:** [46346914830](https://github.com/aqlaboratory/openfold-3/actions/runs/46346914830) (run #423, primary nightly, schedule `17 3 * * *`)
+- **Branch:** main @ `5f594721a9bece07d50168b0280f8994185cb0de` (unchanged since run #421/#422, 11-29)
+
+### Failed/cancelled jobs
+
+| Job | Job ID | Time | Notes |
+|-----|--------|------|-------|
+| `test-pixi-cuda-brev (openfold3-cuda12) / start-brev-runner` | 141611241591 | 03:24:55–03:30:00 (5m5s; "Create Brev runner" step 03:25:16–03:29:58) | **FAILED**: instance `runner-e56hvc4i` created at 03:25:21 (`g5.4xlarge Success!`), then `runner-e56hvc4i: instance qnyxiqiw4 failed: build failed` at 03:29:57 → `1/1 instance(s) failed to become ready: instance qnyxiqiw4 failed: build failed` → `subprocess.CalledProcessError: Command '['brev', 'create', 'runner-e56hvc4i', '--type', 'g5.4xlarge,g6.4xlarge', '--startup-script', '@/tmp/tmpm1qyqjh6.sh', '--timeout', '900', '--jupyter=false']' returned non-zero exit status 1.` Same "build failed" wording as 11-27 through 11-29. Does not match `aws-outage-failures.md`'s `aws-capacity` signature (`InsufficientInstanceCapacity`, absent) or `gpu-unavailable`. `test-openfold-docker-pixi` never started, **SKIPPED**. Classified `unclassified` per this log's rule — never bin on a guess. |
+| `test-pixi-cuda-brev (openfold3-cuda13) / start-brev-runner` | 141611241274 | 03:24:55–03:29:59 (5m4s; "Create Brev runner" step 03:25:10–03:29:58) | **FAILED**: instance `runner-e7vfbqd1` created at 03:25:18 (`g5.4xlarge Success!`), then `runner-e7vfbqd1: instance 2gu8te6qz failed: build failed` at 03:29:57 → identical cascade to cuda12's tonight (`subprocess.CalledProcessError: ... 'brev', 'create', 'runner-e7vfbqd1', ...`), on a separate instance. `test-openfold-docker-pixi` never started, **SKIPPED**. Classified `unclassified`. |
+
+### Passing jobs
+
+| Job | Status | Job ID | Duration |
+|-----|--------|--------|----------|
+| `test-pixi-amd (openfold3-rocm7) / test-openfold-docker-pixi-amd` | **success** | 141611241623 | 35m8s (03:24:55–04:00:03) |
+
+### Assessment
+
+Fifth consecutive night (11-27 through 11-30) with the exact `instance ... failed: build failed` Brev signature hitting one or both CUDA legs — tonight both cuda12 and cuda13 failed again, the fourth straight night both legs failed together (11-28, 11-29, 11-30), following 11-27's single-leg occurrence. Main unchanged at `5f59472` since 11-28, ruling out a code-side cause for tonight specifically. Still does not match the `aws-capacity` signature (`InsufficientInstanceCapacity`, absent in every occurrence) or `gpu-unavailable`, so it stays `unclassified` rather than moving to `aws-outage-failures.md`. The AMD `rocm7` leg was unaffected, passing clean in 35m8s, comfortably inside its `timeout-minutes: 60` cap. **Flagged for a human:** this signature has now persisted across 4 consecutive nightly runs (11-27 through 11-30, plus the 11-27 same-day manual dispatch — 7 failed legs total) — this remains an active, ongoing incident with the `g5.4xlarge`/`g6.4xlarge` Brev instance build pipeline that needs direct attention from whoever manages the Brev/OMSF-Brev account, not just continued logging here.
+
+---

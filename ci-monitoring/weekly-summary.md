@@ -1,5 +1,53 @@
 # Weekly CI Summary
 
+## Week of 2026-11-24 – 2026-11-30
+
+**Scope:** 7 primary nightly runs (`17 3 * * *`) + 7 secondary nightly runs (`17 4 * * *`, all expected-skip) across 7 nights, all under the current three-job scope (`test-pixi-cuda-brev (openfold3-cuda12)`, `test-pixi-cuda-brev (openfold3-cuda13)`, `test-pixi-amd (openfold3-rocm7)`) — unchanged since PR #493 retired the AWS `test-pixi-cuda` jobs on 10-28. One off-schedule `workflow_dispatch` run this week: 11-27 at 15:24 UTC ([46024657547](https://github.com/aqlaboratory/openfold-3/actions/runs/46024657547), triggered by `jandom`, main still at `24a7871`) — not counted in the daily coverage lines below, noted for context only in `test-failures.md`.
+
+### Days with coverage < full in-scope job count
+
+5 of 7 days — 11-24, 11-27, 11-28, 11-29, 11-30; the other two (11-25, 11-26) were fully clean.
+
+| Date | Primary (03:17–03:25 UTC cron) | Secondary (04:17–04:23 UTC cron) |
+|---|---|---|
+| 2026-11-24 | 0/3 | SKIP (expected) |
+| 2026-11-25 | 3/3 | SKIP (expected) |
+| 2026-11-26 | 3/3 | SKIP (expected) |
+| 2026-11-27 | 1/3 | SKIP (expected) |
+| 2026-11-28 | 1/3 | SKIP (expected) |
+| 2026-11-29 | 1/3 | SKIP (expected) |
+| 2026-11-30 | 1/3 | SKIP (expected) |
+
+### Count per failure/non-pass class
+
+| Class | Count | Where |
+|---|---|---|
+| `unclassified` | 11 | 11-24 primary ([45319089243](https://github.com/aqlaboratory/openfold-3/actions/runs/45319089243)): `test-pixi-cuda-brev (openfold3-cuda12)` and `(openfold3-cuda13)` both failed `start-brev-runner`'s "Create Brev runner" step within 5s of each other on `instance ... failed: internal server error` from the Brev control-plane API (a message not seen before in this log); `test-pixi-amd (openfold3-rocm7)` was cancelled at its `timeout-minutes: 60` cap mid "Run integration test", last completed case `test_shape_large_eval[dtype=torch.float32]` (**PASSED**, not MSA-related) — none match `aws-capacity` (`InsufficientInstanceCapacity`, absent) or `msa-hang`. 11-27 primary ([45933775173](https://github.com/aqlaboratory/openfold-3/actions/runs/45933775173)): cuda13 failed `start-brev-runner` on a new message, `instance ... failed: build failed`; cuda12's instance provisioned but the job was cancelled ~24s after cuda13's failure with no fail-fast/concurrency mechanism found to explain it — recorded as `manual` by elimination. 11-28 ([46102465817](https://github.com/aqlaboratory/openfold-3/actions/runs/46102465817)), 11-29 ([46220054398](https://github.com/aqlaboratory/openfold-3/actions/runs/46220054398)), and 11-30 ([46346914830](https://github.com/aqlaboratory/openfold-3/actions/runs/46346914830)) primaries: both cuda12 and cuda13 failed `start-brev-runner` on the identical `instance ... failed: build failed` message every night, each on its own distinct Brev instance ID. None of the 11 non-passes this week match any defined AWS/GPU/MSA signature. |
+
+**Most frequent class: `unclassified` — the only class observed this week (11 of 11 non-passes), dominated by one ongoing incident (the Brev `instance ... failed: build failed` signature, 7 of the 11 occurrences, 11-27 through 11-30) plus one earlier and apparently unrelated Brev control-plane "internal server error" incident (11-24) and one plain AMD job-timeout cancellation (11-24).** No `aws-capacity`, `gpu-unavailable`, `runner-offline`, `msa-hang`, `parameter-cache`, `build-push`, or `code` occurrences this week.
+
+### Consecutive non-pass streak per job (as of 2026-11-30)
+
+| Job | Current streak | Detail |
+|---|---|---|
+| `test-pixi-cuda-brev (openfold3-cuda12)` | **4 — currently failing** | Failed 11-24 (Brev control-plane "internal server error"), clean 11-25/11-26, then non-pass every night 11-27 (cancelled, manual-by-elimination) through 11-30 (failed, "build failed" ×3) — 4 consecutive non-pass nights and counting. |
+| `test-pixi-cuda-brev (openfold3-cuda13)` | **4 — currently failing** | Failed 11-24 (same Brev "internal server error", within 5s of cuda12's), clean 11-25/11-26, then failed every night 11-27 through 11-30 on the "build failed" signature — 4 consecutive non-pass nights and counting. |
+| `test-pixi-amd (openfold3-rocm7)` | **0 — currently passing** | Cancelled 11-24 at the 60-minute job-timeout cap, then clean every night since — 6 consecutive clean nights (11-25 through 11-30). |
+
+**Headline: the worst week on record for this log's three-job scope — 5 of 7 nights non-clean, and an unresolved Brev provisioning incident now 4 nights deep and still active at week's end.** The week opened with a fully dark night (11-24: 0/3 — both Brev CUDA legs down to a one-off "internal server error", AMD cancelled at its own timeout cap, no shared cause found), recovered for two clean nights (11-25, 11-26), then settled into a new and still-unresolved pattern starting 11-27: a Brev-side `instance ... failed: build failed` error that has now taken out at least one CUDA leg every single night since, both legs on three of the last four nights (11-28 through 11-30). This does not match any tracked AWS-capacity or GPU-unavailable signature in `aws-outage-failures.md`, so it stays `unclassified` there too, but the persistence (7 failed legs across 4 consecutive scheduled nights, plus the 11-27 manual dispatch hitting it a second time the same day) argues this is an active upstream Brev fault, not transient flakiness. The AMD `rocm7` leg, by contrast, has been clean for 6 straight nights since its 11-24 timeout cancellation. **This is the sharpest open issue this log has flagged for a human to date — the Brev/OMSF-Brev account owner should be engaged directly about the `g5.4xlarge`/`g6.4xlarge` instance build pipeline.**
+
+### Brev vs. AWS retirement — already closed out
+
+No new action needed this week. As reported in the 10-28 weekly summary, the formal two-week Brev-vs-AWS comparison found Brev at 95.5% post-fix pass rate, clearing the monitoring brief's 95% bar, and PR #493 "Remove aws GPU workflows" (Jennifer Wei) merged 2026-10-28, retiring the AWS `test-pixi-cuda` jobs outright. The three-job scope has held for all 7 nights this week, but this week's results (see above) are the first since that retirement to raise a question about Brev's own reliability as the sole CUDA provider — worth revisiting if the "build failed" incident continues into next week.
+
+### Data-source notes
+
+- Built from `daily-status.md` entries for 2026-11-24 through 2026-11-30; today's entries (run #423/#424, 11-30) were fetched live for this scan.
+- This session's `gh` CLI reported `gh auth status` as an invalid `GH_TOKEN` ("The token in GH_TOKEN is invalid."), but `gh run list`/`gh run view`/`gh api .../actions/jobs/<id>/logs` all succeeded regardless (served through this environment's proxy) and were used directly this week.
+- `GET /repos/aqlaboratory/openfold-3/actions/variables` returned `403 Access to this GitHub Actions path is not permitted through this proxy` this week, same limitation noted in prior weeks; `NIGHTLY_CRON`/`RUN_NIGHTLY` continue to be inferred from the workflow's `if:` guard (confirmed against `main`'s `.github/workflows/integration-test.yml`) and each run's observed `github.event.schedule`, not read from the live variables API.
+
+---
+
 ## Week of 2026-11-17 – 2026-11-23
 
 **Scope:** 7 primary nightly runs (`17 3 * * *`) + 7 secondary nightly runs (`17 4 * * *`, all expected-skip) across 7 nights, all under the current three-job scope (`test-pixi-cuda-brev (openfold3-cuda12)`, `test-pixi-cuda-brev (openfold3-cuda13)`, `test-pixi-amd (openfold3-rocm7)`) — unchanged since PR #493 retired the AWS `test-pixi-cuda` jobs on 10-28. No off-schedule (`workflow_dispatch`) runs this week.
