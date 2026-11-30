@@ -117,6 +117,7 @@ MSA usage toggles (`use_msas`, `use_main_msas`, `use_paired_msas`) are set at th
   - `main_msa_file_paths` *(str | list[str], optional, default = null)*
     - Path or list of paths to the MSA files for this chain.
     - Use this field only when running inference with **precomputed MSAs**. See the {doc}`Precomputed MSA documentation <precomputed_msa_how_to>` for details.
+    - Alignments are selected by file name, and each must start with this chain's sequence. Chains with identical sequences share the MSA of the first such chain. See {ref}`File Name Conventions <2-precomputed-msa-directory-structure-and-file-name-conventions>`.
     - If using the ColabFold MSA server (`--use_msa_server=True`), this field will be automatically populated and will **override any user-provided path**.
 
   - `paired_msa_file_paths` *(str | list[str], optional, default = null)*
@@ -137,11 +138,11 @@ MSA usage toggles (`use_msas`, `use_main_msas`, `use_paired_msas`) are set at th
     - If using the ColabFold MSA server, this field is automatically populated and will **override any user-provided path**.
 
   - `template_cif_paths` *(list[str], optional, default = null)*
-    - List of paths to CIF files to use as templates for this chain.
+    - List of paths to CIF files, including gzip-compressed `.cif.gz` files, to use as templates for this chain. Compressed files are read directly and do not need to be decompressed first.
     - Enables **CIF-direct template mode**, which parses templates directly from CIF files without requiring pre-computed alignments.
     - Alignments are computed on-the-fly using Kalign.
     - This is useful when you have known template structures but no pre-computed MSA/template alignments.
-    - Example: `["/path/to/template1.cif", "/path/to/template2.cif"]`
+    - Example: `["/path/to/template1.cif.gz", "/path/to/template2.cif"]`
 
   - `template_cif_chain_ids` *(list[str | null], optional, default = null)*
     - List of chain IDs to use from each corresponding CIF file in `template_cif_paths`.
@@ -172,6 +173,7 @@ MSA usage toggles (`use_msas`, `use_main_msas`, `use_paired_msas`) are set at th
   - `main_msa_file_paths` *(str | list[str], optional, default = null)*
     - Path or list of paths to the MSA files for this chain.
     - Use this field only when running inference with **precomputed MSAs**. See the {doc}`Precomputed MSA documentation <precomputed_msa_how_to>` for details.
+    - Alignments are selected by file name, and each must start with this chain's sequence. Chains with identical sequences share the MSA of the first such chain. See {ref}`File Name Conventions <2-precomputed-msa-directory-structure-and-file-name-conventions>`.
 
 
   ### 3.3. DNA Chains

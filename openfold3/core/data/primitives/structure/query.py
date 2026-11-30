@@ -215,8 +215,10 @@ def processed_reference_molecule_from_atom_array(
     # Convert to RDKit mol
     mol = to_mol(atom_array, kekulize=True)
     Chem.SanitizeMol(mol)
-    if np.all(atom_array.molecule_type_id == MoleculeType.LIGAND):
-        Chem.AssignStereochemistryFrom3D(mol)
+    # Take stereochemistry from the input coordinates before discarding them, so
+    # that the regenerated conformer keeps it (e.g. L-amino acids and D-ribose for
+    # polymer residues built from a sequence, not just ligands)
+    Chem.AssignStereochemistryFrom3D(mol)
     mol.RemoveConformer(0)
 
     return processed_reference_molecule_from_mol(
@@ -275,8 +277,12 @@ def processed_reference_molecule_from_mol(
     if atom_names is not None:
         mol = set_atomwise_annotation(mol, "atom_name", atom_names)
     else:
-        # `create_atom_names` currently requires an AtomArray, so make one first
+        # `create_atom_names` requires an AtomArray in biotite 1.7.x, so make one first
         # See https://github.com/biotite-dev/biotite/issues/915 for more context
+        # TODO: Fixed in biotite 1.8. Once biotite 1.7 support is dropped, pass the
+        #  element symbols directly instead:
+        #  elements = [atom.GetSymbol().upper() for atom in mol.GetAtoms()]
+        #  atom_names = struc.create_atom_names(elements)
         temp_struc = from_mol(mol, conformer_id=0, add_hydrogen=False)
         atom_names = struc.create_atom_names(temp_struc)
         mol = set_atomwise_annotation(mol, "atom_name", atom_names)

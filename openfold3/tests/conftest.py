@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+import os
 import platform
 import random
 import warnings
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from unittest.mock import patch
 
 import biotite.setup_ccd
 import numpy as np
@@ -26,9 +28,12 @@ _DEVICES = [
     pytest.param(
         "cuda",
         id="cuda",
-        marks=pytest.mark.skipif(
-            not torch.cuda.is_available(), reason="CUDA not available"
-        ),
+        marks=[
+            pytest.mark.skipif(
+                not torch.cuda.is_available(), reason="CUDA not available"
+            ),
+            pytest.mark.gpu,
+        ],
     ),
 ]
 
@@ -37,6 +42,25 @@ _DEVICES = [
 def device(request) -> str:
     """Yield 'cpu' or 'cuda'; CUDA tests are auto-skipped when no GPU."""
     return request.param
+
+
+# ---------------------------------------------------------------------------
+# Environment isolation: no test leaks os.environ changes into later tests
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True, scope="function")
+def _restore_environ():
+    """Undo any os.environ changes a test makes, including ones by code under test.
+
+    ``setup_openfold.run_setup`` exports ``OPENFOLD_CACHE`` so the rest of a CLI run
+    resolves parameters from the chosen cache. In a test session that outlives the
+    test: later tests then resolve ``get_default_checkpoint_dir()`` to a deleted
+    tmp_path, or to a dummy checkpoint seeded there, and fail far from the cause --
+    under ``pytest -n auto`` only on whichever worker ran the leaking test.
+    """
+    with patch.dict(os.environ):
+        yield
 
 
 # ---------------------------------------------------------------------------
@@ -68,6 +92,37 @@ def _cuda_deterministic(request):
     torch.backends.cudnn.deterministic = orig_deterministic
     torch.backends.cudnn.benchmark = orig_benchmark
     torch.use_deterministic_algorithms(orig_det_algos)
+
+
+_DEFAULT_MATMUL_PRECISION = "highest"
+
+
+def _reset_matmul_precision_or_fail(changed: str) -> None:
+    precision = torch.get_float32_matmul_precision()
+    if precision == _DEFAULT_MATMUL_PRECISION:
+        return
+    torch.set_float32_matmul_precision(_DEFAULT_MATMUL_PRECISION)
+    pytest.fail(
+        f"fp32 matmul precision was {precision!r} instead of "
+        f"{_DEFAULT_MATMUL_PRECISION!r}. It was changed {changed}. "
+        f"Tests should not alter global state."
+    )
+
+
+@pytest.fixture(autouse=True)
+def _check_matmul_precision():
+    """Fail on changes to torch's fp32 matmul precision that outlive a test.
+
+    The setting is process global, so such a change would change the behavior
+    of every test that runs after it. A test that needs a different precision
+    should set it in a function-scoped fixture or a context manager such as
+    ``openfold3.core.utils.precision_utils.matmul_precision``.
+    """
+    _reset_matmul_precision_or_fail(
+        "before this test started (e.g. at import time or by a module-scoped fixture)"
+    )
+    yield
+    _reset_matmul_precision_or_fail("by this test")
 
 
 # ---------------------------------------------------------------------------

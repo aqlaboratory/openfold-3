@@ -28,6 +28,13 @@ curl -fsSL https://pixi.sh/install.sh | sh
 # Optionally, you can also install shell completions for pixi.
 ```
 
+OpenFold3 requires pixi 0.85.0 or newer (older versions cannot parse the `subdir` field in `pixi.toml`, and versions before 0.82.1 trust a revoked CA certificate, see [#520](https://github.com/aqlaboratory/openfold-3/issues/520)). If you already have pixi installed, check your version and upgrade if needed:
+
+```shell
+pixi --version
+pixi self-update
+```
+
 Next, clone the OpenFold3 repository:
 
 ```shell
@@ -52,15 +59,16 @@ Available pixi environments:
 | `openfold3-cuda12` | `linux-64`, `linux-aarch64`                        | NVIDIA GPU environment using CUDA 12.                                |
 | `openfold3-cuda13` | `linux-64`, `linux-aarch64`                        | NVIDIA GPU environment using CUDA 13.                                |
 | `openfold3-rocm7`  | `linux-64`                                         | AMD GPU environment using ROCm 7.                                    |
+| `openfold3-rocm10` | `linux-64`                                         | AMD GPU environment using ROCm 10.                                   |
 
-Choose the environment that matches your system. For example, use `openfold3-base` for non-CUDA/ROCm installations (including Apple Silicon), `openfold3-cuda12` or `openfold3-cuda13` for NVIDIA GPU systems, and `openfold3-rocm7` for AMD ROCm systems.
+Choose the environment that matches your system. For example, use `openfold3-base` for non-CUDA/ROCm installations (including Apple Silicon), `openfold3-cuda12` or `openfold3-cuda13` for NVIDIA GPU systems, and `openfold3-rocm10` for AMD ROCm systems (`openfold3-rocm7` remains available for systems that cannot use ROCm 10).
 
 For more information, including rationale, tips and tricks, see [Modern Conda Environments with Pixi](./modern-conda-environments-with-pixi.md).
 
 
 ### Installation via pip
 
-0. [Optional] Create a fresh environment with python. Python versions 3.10 - 3.13 are supported
+0. [Optional] Create a fresh environment with python. Python versions 3.12 - 3.14 are supported
 
 ```bash
 conda create -n openfold3 python=3.13 
@@ -99,9 +107,11 @@ pip install openfold3[cuequivariance]
 **Triton** To use AMD ROCm-compatible Triton kernels, first install the ROCm PyTorch wheel (which bundles ROCm Triton), then install openfold3:
 
 ```bash
-pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/rocm7.2
+pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/rocm10.0
 pip install openfold3
 ```
+
+We recommend ROCm 10. If your system requires ROCm 7, use `--index-url https://download.pytorch.org/whl/rocm7.2` instead.
 
 For AMD system installation: After installation, verify your ROCm environment is correctly configured:
 
@@ -203,10 +213,14 @@ We provide a one-stop binary that sets up openfold and runs integration tests.
 Usage: setup_openfold [OPTIONS]
 
 Options:
-  --non-interactive  Non-interactively run setup using all default config
-                     values.
-  --config FILE      Path to a JSON file containing an OpenFoldSetupConfig.
-  --help             Show this message and exit.
+  --non-interactive          Non-interactively run setup using all default
+                             config values.
+  --config FILE              Path to a JSON file containing an
+                             OpenFoldSetupConfig.
+  --skip-biotite-ccd-update  Do not update Biotite's CCD. Use on read-only
+                             installs; overrides update_biotite_ccd in
+                             --config.
+  --help                     Show this message and exit.
 ```
 
 This script will:
@@ -214,10 +228,19 @@ This script will:
 - Setup a directory for OpenFold3 model parameters [default: `~/.openfold3`]
     - Writes the path to `$OPENFOLD_CACHE/ckpt_root` 
 - Download the model parameters, if the parameter file does not already exist. You will have the option to download one set of parameters or all parameters. See {doc}`parameters_reference` for more information on available parameters. 
-- Download and setup the [Chemical Component Dictionary (CCD)](https://www.wwpdb.org/data/ccd) with [Biotite](https://www.biotite-python.org/latest/apidoc/biotite.structure.info.get_ccd.html)
+- Download and setup the [Chemical Component Dictionary (CCD)](https://www.wwpdb.org/data/ccd) with [Biotite](https://www.biotite-python.org/latest/apidoc/biotite.structure.info.get_ccd.html), if Biotite's copy is out of date. Skip this step with `--skip-biotite-ccd-update` (see below).
 - Optionally run an inference integration test on two samples, without MSA alignments (~5 min on A100)
     - N.B. To run the integration tests, `pytest` must be installed. 
 
+**Read-only installs**
+
+The CCD update writes into Biotite's own package directory (`site-packages/biotite/structure/info/`), so it fails with a `PermissionError` when OpenFold3 is installed somewhere you cannot write to, such as a shared HPC module, a root-owned virtual environment, or a container. In that case, skip the update:
+
+```bash
+setup_openfold --non-interactive --skip-biotite-ccd-update
+```
+
+or set `"update_biotite_ccd": false` in the JSON file passed to `--config`. Everything else in setup runs as usual. Without the update, ligands given as CCD codes released after Biotite's bundled CCD may fail to resolve; ask whoever maintains the install to run `setup_openfold` once with write access to refresh it.
 
 **Downloading the model parameters manually**
 
