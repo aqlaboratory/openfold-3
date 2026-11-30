@@ -1,8 +1,7 @@
-"""Regression tests for paired MSA row ranking"""
+"""Tests for ranking and truncating paired MSA rows by row-ID product."""
 
 import math
 from dataclasses import dataclass
-from unittest.mock import Mock, patch
 
 import numpy as np
 import pytest
@@ -13,218 +12,126 @@ from openfold3.core.data.primitives.sequence.msa import (
 )
 
 
+def _run(fn, row_ids: list[list[int]], *args):
+    """Calls a sorter on rows given as a list and returns what it did to them.
+
+    Each row is tagged with its input position in the species array, so the returned
+    tags say where every output row came from.
+
+    Returns:
+        tuple[np.ndarray, list[int]]:
+            The output row IDs as an (n_rows, n_chains) array, and for each output row
+            the index of the input row it came from.
+    """
+    rows = np.array(row_ids, dtype=np.int64)
+    per_chain = {f"C{i}": rows[:, i].copy() for i in range(rows.shape[1])}
+    species = np.zeros_like(rows)
+    species[:, 0] = np.arange(len(rows))
+
+    rows_out, species_out, *_ = fn(per_chain, species, *args)
+
+    return np.stack(list(rows_out.values()), axis=1), species_out[:, 0].tolist()
+
+
 @dataclass(frozen=True)
-class PairedRowCase:
-    """Inputs defining one paired-row ranking case.
+class SortCase:
+    """Rows to sort and the order they should come out in.
 
     Attributes:
-        n_chains (int):
-            Number of chains (columns) in the synthetic row IDs.
-        max_row_id (int):
-            Exclusive upper bound for the sampled row IDs.
-        unpaired_counts (tuple[int, ...]):
-            Number of trailing -1 entries each pairing block gets.
+        row_ids (list[list[int]]):
+            Paired row IDs, one inner list per row and one entry per chain. -1 marks
+            a chain that is unpaired in that row.
+        expected_order (list[int]):
+            Input row indices in the order the sorter should return them.
     """
 
-    n_chains: int
-    max_row_id: int
-    unpaired_counts: tuple[int, ...]
+    row_ids: list[list[int]]
+    expected_order: list[int]
 
 
-@dataclass(frozen=True)
-class PairedRowCaseData:
-    """Generated inputs for a case plus the expected ranking.
-
-    Attributes:
-        row_ids (np.ndarray):
-            The (n_rows, n_chains) row IDs the case is built from.
-        per_chain (dict[str, np.ndarray]):
-            Per-chain views passed to the sorter.
-        species (np.ndarray):
-            Row tags tracking which rows survive sorting and truncation.
-        expected_order (np.ndarray):
-            Expected sort order from the Python-integer oracle.
-        expected_dtypes (list[np.dtype]):
-            Expected np.prod dtype per pairing block.
-    """
-
-    row_ids: np.ndarray
-    per_chain: dict[str, np.ndarray]
-    species: np.ndarray
-    expected_order: np.ndarray
-    expected_dtypes: list[np.dtype]
-
-
-# Cover int64-safe products, rare and widespread overflow, and overflow that
-# changes ordering without changing the retained set. Partial rows exercise
-# odd/even -1 counts and mixed safe/overflowing pairing blocks.
-PAIRED_ROW_CASES = [
+SORT_CASES = [
     pytest.param(
-        PairedRowCase(n_chains=3, max_row_id=2000, unpaired_counts=(0,)),
-        id="int64-safe",
+        SortCase(row_ids=[[3, 4], [1, 2], [2, 3]], expected_order=[1, 2, 0]),
+        id="ascending-product",
     ),
     pytest.param(
-        PairedRowCase(n_chains=4, max_row_id=60_000, unpaired_counts=(0,)),
-        id="four-chains-rare-overflow",
+        # 2*6 == 3*4 == 4*3: equal products stay in input order
+        SortCase(row_ids=[[2, 6], [3, 4], [1, 1], [4, 3]], expected_order=[2, 0, 1, 3]),
+        id="ties-keep-input-order",
     ),
     pytest.param(
-        PairedRowCase(n_chains=5, max_row_id=7000, unpaired_counts=(0,)),
-        id="five-chains-rare-overflow",
+        # Rows with the same number of unpaired chains are sorted among
+        # themselves and stay in the slots that group occupied.
+        SortCase(
+            row_ids=[[5, 5, 5], [9, -1, 9], [1, 1, 1], [2, -1, 2]],
+            expected_order=[2, 3, 0, 1],
+        ),
+        id="unpaired-groups-sorted-in-place",
     ),
     pytest.param(
-        PairedRowCase(n_chains=6, max_row_id=20_000, unpaired_counts=(0,)),
-        id="issue-reproducer",
+        # Exact products 8e23 > 1e23 > 3.2e21 are all beyond int64 and wrap to
+        # an unrelated order there.
+        SortCase(
+            row_ids=[[60_000] * 5, [20_000] * 5, [50_000] * 5, [1] * 5],
+            expected_order=[3, 1, 2, 0],
+        ),
+        id="products-beyond-int64",
     ),
     pytest.param(
-        PairedRowCase(n_chains=6, max_row_id=2000, unpaired_counts=(0,)),
-        id="six-chains-near-overflow",
-    ),
-    pytest.param(
-        PairedRowCase(n_chains=8, max_row_id=300, unpaired_counts=(0,)),
-        id="eight-chains-order-only-overflow",
-    ),
-    pytest.param(
-        PairedRowCase(n_chains=6, max_row_id=20_000, unpaired_counts=(1,)),
-        id="partial-odd-unpaired",
-    ),
-    pytest.param(
-        PairedRowCase(n_chains=8, max_row_id=20_000, unpaired_counts=(2,)),
-        id="partial-even-unpaired",
-    ),
-    pytest.param(
-        PairedRowCase(n_chains=7, max_row_id=2000, unpaired_counts=(1,)),
-        id="partial-near-overflow",
-    ),
-    pytest.param(
-        PairedRowCase(n_chains=8, max_row_id=20_000, unpaired_counts=tuple(range(9))),
-        id="mixed-pairing-blocks",
+        # 2**64 wraps to exactly 0 in int64 and would be ranked first
+        SortCase(row_ids=[[2**16] * 4, [3, 1, 1, 1]], expected_order=[1, 0]),
+        id="product-wrapping-to-zero",
     ),
 ]
 
-SEEDS = [0, 1, 2]
+
+@pytest.mark.parametrize("case", SORT_CASES)
+def test_sort_by_row_id_product(case: SortCase):
+    rows_out, order = _run(sort_by_row_id_product, case.row_ids)
+
+    assert order == case.expected_order
+    np.testing.assert_array_equal(rows_out, np.array(case.row_ids)[case.expected_order])
 
 
-def build_paired_row_case(spec: PairedRowCase, seed: int) -> PairedRowCaseData:
-    """Generate the row IDs for a case plus its expected ranking."""
-    n_rows = 12_000
-    rng = np.random.default_rng(seed)
-    row_ids = rng.integers(
-        1, spec.max_row_id, size=(n_rows, spec.n_chains), dtype=np.int64
+def test_subsample_keeps_rows_with_smallest_products():
+    row_ids = [[60_000] * 5, [20_000] * 5, [50_000] * 5, [1] * 5]
+
+    rows_out, kept = _run(sort_subsample_paired_row_ids, row_ids, 2)
+
+    assert kept == [3, 1]
+    np.testing.assert_array_equal(rows_out, [[1] * 5, [20_000] * 5])
+
+
+def test_subsample_leaves_rows_untouched_within_budget():
+    row_ids = [[3, 4], [1, 2], [2, 3]]
+
+    rows_out, kept = _run(sort_subsample_paired_row_ids, row_ids, 3)
+
+    assert kept == [0, 1, 2]
+    np.testing.assert_array_equal(rows_out, row_ids)
+
+
+def test_subsample_returns_number_of_rows_kept():
+    rows = np.arange(1, 11, dtype=np.int64)
+    species = np.zeros((10, 2), dtype=np.int64)
+
+    *_, n_truncated = sort_subsample_paired_row_ids(
+        {"A": rows.copy(), "B": rows.copy()}, species.copy(), 4
     )
-    n_unpaired = np.resize(spec.unpaired_counts, n_rows)
-    for count in spec.unpaired_counts:
-        if count:
-            row_ids[n_unpaired == count, -count:] = -1
-    per_chain = {f"C{i}": row_ids[:, i].copy() for i in range(spec.n_chains)}
-
-    # Tag each row to track which ones survive sorting and truncation.
-    species = np.zeros((n_rows, spec.n_chains), dtype=np.int64)
-    species[:, 0] = np.arange(n_rows)
-
-    # Independent Python-integer oracle; sort each block in its original slots.
-    exact = np.array([abs(math.prod(map(int, row))) for row in row_ids], dtype=object)
-    expected_order = np.arange(n_rows)
-    expected_dtypes = []
-    for count in np.unique(n_unpaired):
-        positions = np.flatnonzero(n_unpaired == count)
-        keys = exact[positions]
-        dtype = np.int64 if max(keys) <= np.iinfo(np.int64).max else object
-        expected_dtypes.append(np.dtype(dtype))
-        # Preserve the existing dtype-specific argsort behavior for equal keys;
-        # the sorter does not promise stable ties.
-        expected_order[positions] = positions[np.argsort(keys.astype(dtype))]
-
-    return PairedRowCaseData(
-        row_ids=row_ids,
-        per_chain=per_chain,
-        species=species,
-        expected_order=expected_order,
-        expected_dtypes=expected_dtypes,
+    *_, n_untouched = sort_subsample_paired_row_ids(
+        {"A": rows.copy(), "B": rows.copy()}, species.copy(), 20
     )
 
-
-@pytest.fixture
-def product_dtypes():
-    """Records the dtype of every array passed to `np.prod` during a test."""
-    recorded = []
-    original_prod = np.prod
-
-    def record_dtype(array, *args, **kwargs):
-        # Numpy also calls np.prod on non-array inputs internally (e.g. on shape
-        # tuples from Generator.integers), so only record real array inputs.
-        if not isinstance(array, np.ndarray):
-            return original_prod(array, *args, **kwargs)
-        dtype = kwargs.get("dtype")
-        recorded.append(np.dtype(dtype if dtype is not None else array.dtype))
-        return original_prod(array, *args, **kwargs)
-
-    with patch.object(np, "prod", Mock(side_effect=record_dtype)):
-        yield recorded
+    assert (n_truncated, n_untouched) == (4, 10)
 
 
-@pytest.mark.parametrize("seed", SEEDS)
-@pytest.mark.parametrize("spec", PAIRED_ROW_CASES)
-def test_sort_paired_rows_uses_exact_product_order(spec, seed, product_dtypes):
-    case = build_paired_row_case(spec, seed)
-    sorted_rows, sorted_species = sort_by_row_id_product(
-        case.per_chain, case.species.copy()
-    )
-    np.testing.assert_array_equal(sorted_species, case.species[case.expected_order])
-    for chain_idx, chain_id in enumerate(case.per_chain):
-        np.testing.assert_array_equal(
-            sorted_rows[chain_id], case.row_ids[case.expected_order, chain_idx]
-        )
-    assert product_dtypes == case.expected_dtypes
+def test_subsample_matches_exact_ranking_on_overflow_prone_rows():
+    """The reproducer from issue #372, where about half the products overflow."""
+    n_rows, n_chains, max_rows_paired = 12_000, 6, 8191
+    row_ids = np.random.default_rng(0).integers(1, 20_000, size=(n_rows, n_chains))
+    exact_products = [math.prod(map(int, row)) for row in row_ids]
+    expected_kept = sorted(range(n_rows), key=exact_products.__getitem__)
 
+    _, kept = _run(sort_subsample_paired_row_ids, row_ids.tolist(), max_rows_paired)
 
-@pytest.mark.parametrize("seed", SEEDS)
-@pytest.mark.parametrize("spec", PAIRED_ROW_CASES)
-def test_subsample_paired_rows_uses_exact_product_order(spec, seed, product_dtypes):
-    case = build_paired_row_case(spec, seed)
-    max_rows_paired = 8191
-    rows_out, species_out, n_rows_actual = sort_subsample_paired_row_ids(
-        case.per_chain, case.species.copy(), max_rows_paired
-    )
-    assert n_rows_actual == max_rows_paired
-    expected_kept = case.expected_order[:max_rows_paired]
-    assert set(species_out[:, 0]) == set(expected_kept)
-    np.testing.assert_array_equal(species_out, case.species[expected_kept])
-    for chain_idx, chain_id in enumerate(case.per_chain):
-        np.testing.assert_array_equal(
-            rows_out[chain_id], case.row_ids[expected_kept, chain_idx]
-        )
-    assert product_dtypes == case.expected_dtypes
-
-
-@pytest.mark.benchmark(group="paired-msa-ranking")
-@pytest.mark.parametrize(
-    "n_chains,max_row_id",
-    [
-        pytest.param(3, 2000, id="int64-safe"),
-        pytest.param(6, 20_000, id="overflow-prone"),
-    ],
-)
-def test_subsample_paired_rows_benchmark(benchmark, n_chains, max_row_id):
-    """Benchmark truncation through the int64 and Python-integer paths."""
-    rng = np.random.default_rng(0)
-    n_rows, max_rows_paired = 12_000, 8191
-    row_ids = rng.integers(1, max_row_id, size=(n_rows, n_chains), dtype=np.int64)
-    species = np.zeros((n_rows, n_chains), dtype=np.int64)
-    species[:, 0] = np.arange(n_rows)
-
-    def setup():
-        # Reset inputs outside timing: sorting permutes species in place.
-        per_chain = {f"C{i}": row_ids[:, i].copy() for i in range(n_chains)}
-        return (per_chain, species.copy(), max_rows_paired), {}
-
-    rows_out, species_out, n_rows_actual = benchmark.pedantic(
-        sort_subsample_paired_row_ids,
-        setup=setup,
-        rounds=50,
-        iterations=1,
-        warmup_rounds=5,
-    )
-
-    assert n_rows_actual == max_rows_paired
-    assert species_out.shape == (max_rows_paired, n_chains)
-    assert all(rows.shape == (max_rows_paired,) for rows in rows_out.values())
+    assert kept == expected_kept[:max_rows_paired]
