@@ -2144,3 +2144,26 @@ Fifth consecutive occurrence of the exact Brev `instance ... failed: build faile
 | test-pixi-amd | **SKIPPED** | — | same guard |
 
 Expected skip on the secondary slot (intended for other repos, not `aqlaboratory/openfold-3`) — same pattern as every prior night in this log. Does not affect the day's coverage line above (based on the primary slot, run #423, per this log's established convention).
+
+## 2026-12-01
+
+### Run #425 — primary nightly (schedule `17 3 * * *`, main @ `e8e7e4f` (merge PR #525 "chore: update to pixi 0.85", jandom; new since run #423/#424's `5f59472`), [46569011022](https://github.com/aqlaboratory/openfold-3/actions/runs/46569011022))
+
+| Job | State | Duration | Notes |
+|-----|-------|----------|-------|
+| test-pixi-cuda-brev (openfold3-cuda12) | **FAILED** | 19m42s (`test-openfold-docker-pixi` 03:36:47–03:56:29; "Run integration test" step 03:42:16–03:56:18) | `start-brev-runner` succeeded cleanly (03:30:26–03:36:46). pytest `FAILED openfold3/tests/inference/test_inference_full.py::test_inference_writes_outputs[msa-no_templates-ubiquitin] - requests.exceptions.ConnectionError: HTTPSConnectionPool(host='api.colabfold.com', port=443): Read timed out.` after 6 retries. code — see test-failures.md. |
+| test-pixi-cuda-brev (openfold3-cuda13) | **FAILED** | 16m23s (`test-openfold-docker-pixi` 03:36:25–03:52:48; "Run integration test" step 03:41:01–03:52:37) | `start-brev-runner` succeeded cleanly (03:30:26–03:36:24). Identical signature to cuda12 — same test case, same colabfold timeout. code — see test-failures.md. |
+| test-pixi-amd (openfold3-rocm7) | **FAILED** | 25m29s (`test-openfold-docker-pixi-amd` 03:30:25–03:55:54; "Run integration test" step 03:42:13–03:55:46) | Identical signature again — third leg to hit the same colabfold timeout tonight. code — see test-failures.md. |
+
+**2026-12-01: 0/3 passed · 0 skipped · 0 queued · 3 need attention**
+
+First fully dark night since 11-24, but a completely different cause from the Brev "build failed" streak that ran 11-27 through 11-30 — that signature did not recur tonight: both `start-brev-runner` steps succeeded cleanly (03:30:26–03:36:46 cuda12, 03:30:26–03:36:24 cuda13). Instead, all three legs independently failed the identical pytest case, `test_inference_writes_outputs[msa-no_templates-ubiquitin]`, on a `requests.exceptions.ConnectionError`/`ReadTimeoutError` against `api.colabfold.com` after 6 retries each — an external ColabFold MSA-server timeout, not an OF3 regression. This is the same recurring external-service signature this log has classified `code` before (08-09, 08-11, 08-12, 09-08, 09-19), per this log's rule that the trigger being an external API issue doesn't exempt a pytest `FAILED` line naming a test from the `code` class; it also does not meet the stricter `msa-hang` signature (`CANCELLED` at the timeout cap, or the literal string `TimeoutError: MSA server` — neither present; tonight's conclusion was a normal `failure`, well inside each job's `timeout-minutes` cap). Main advanced from `5f59472` (11-30) to `e8e7e4f` (PR #525, a pixi-version bump to 0.85) between last night's run and tonight's; that diff (`docker/DOCKER.md`, `docker/Dockerfile.pixi`, `docs/source/Installation.md`, `pixi.toml`) does not touch the colabfold MSA client, so the code change is not implicated. No new entries required in `aws-outage-failures.md` tonight; all three non-passes are recorded in `test-failures.md`.
+
+### Run #426 — secondary nightly (schedule `17 4 * * *`, main @ `e8e7e4f` (unchanged), [46575891985](https://github.com/aqlaboratory/openfold-3/actions/runs/46575891985))
+
+| Job | State | Duration | Notes |
+|-----|-------|----------|-------|
+| test-pixi-cuda-brev | **SKIPPED** | — | `if:` guard: `github.event_name != 'schedule' \|\| (vars.RUN_NIGHTLY == 'true' && github.event.schedule == vars.NIGHTLY_CRON)` evaluated false on this slot (`17 4 * * *`) — job-level skip before matrix expansion |
+| test-pixi-amd | **SKIPPED** | — | same guard |
+
+Expected skip on the secondary slot (intended for other repos, not `aqlaboratory/openfold-3`) — same pattern as every prior night in this log. Does not affect the day's coverage line above (based on the primary slot, run #425, per this log's established convention).
