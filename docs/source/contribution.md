@@ -10,11 +10,19 @@ To make a contribution, you should first set up your repository, then submit a p
 
    ::::{admonition} Instructions
    1. Make a personal fork of the openfold-3 repository.
-   2. Clone openfold-3.
-   3. If you already have a fork, make sure to pull to get the latest changes, e.g.
+   2. Clone your fork. The clone uses your fork as the `origin` remote.
+   3. To sync your fork with the OpenFold repository, add an `upstream` remote once:
 
       ```shell
-      git fetch origin && git pull origin main
+      git remote add upstream https://github.com/aqlaboratory/openfold-3.git
+      ```
+
+      Update your local `main` and push it to your fork:
+
+      ```shell
+      git switch main
+      git pull --ff-only upstream main
+      git push origin main
       ```
 
    4. Install openfold3 locally from the repository root, using either Pixi or pip.
