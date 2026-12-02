@@ -2167,3 +2167,26 @@ First fully dark night since 11-24, but a completely different cause from the Br
 | test-pixi-amd | **SKIPPED** | — | same guard |
 
 Expected skip on the secondary slot (intended for other repos, not `aqlaboratory/openfold-3`) — same pattern as every prior night in this log. Does not affect the day's coverage line above (based on the primary slot, run #425, per this log's established convention).
+
+## 2026-12-02
+
+### Run #427 — primary nightly (schedule `17 3 * * *`, main @ `fd4b29a` (merge PR #528 "docs: document how to sync a fork from upstream", raidwaleed; new since run #425/#426's `e8e7e4f`), [46802896341](https://github.com/aqlaboratory/openfold-3/actions/runs/46802896341))
+
+| Job | State | Duration | Notes |
+|-----|-------|----------|-------|
+| test-pixi-cuda-brev (openfold3-cuda12) | **PASSED** | 25m09s | `test-openfold-docker-pixi` 03:35:56–04:01:05. |
+| test-pixi-cuda-brev (openfold3-cuda13) | **PASSED** | 24m21s | `test-openfold-docker-pixi` 03:36:20–04:00:41. |
+| test-pixi-amd (openfold3-rocm7) | **PASSED** | 42m00s | `test-openfold-docker-pixi-amd` 03:29:17–04:11:17. |
+
+**2026-12-02: 3/3 passed · 0 skipped · 0 queued · 0 need attention**
+
+Full recovery from 12-01's 0/3 night — all three tracked jobs passed start-to-finish, no cancellations, no queued delays. Main advanced from `e8e7e4f` (PR #525, pixi 0.85 bump) to `fd4b29a` (PR #528, a docs-only fork-sync guide touching only `docs/source/contribution.md`); that diff has no bearing on the integration tests, consistent with tonight's clean result. Note: a fourth job in this run, `test-pixi-amd (openfold3-rocm10)` (not one of this log's three tracked jobs), also passed tonight, 04:11:19–05:00:16 — not counted in the coverage line above per this log's established scope. No new entries required in `aws-outage-failures.md` or `test-failures.md` tonight.
+
+### Run #428 — secondary nightly (schedule `17 4 * * *`, main @ `fd4b29a` (unchanged), [46810012231](https://github.com/aqlaboratory/openfold-3/actions/runs/46810012231))
+
+| Job | State | Duration | Notes |
+|-----|-------|----------|-------|
+| test-pixi-cuda-brev | **SKIPPED** | — | `if:` guard: `github.event_name != 'schedule' \|\| (vars.RUN_NIGHTLY == 'true' && github.event.schedule == vars.NIGHTLY_CRON)` evaluated false on this slot (`17 4 * * *`) — job-level skip before matrix expansion |
+| test-pixi-amd | **SKIPPED** | — | same guard |
+
+Expected skip on the secondary slot (intended for other repos, not `aqlaboratory/openfold-3`) — same pattern as every prior night in this log. Does not affect the day's coverage line above (based on the primary slot, run #427, per this log's established convention).
