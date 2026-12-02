@@ -742,6 +742,9 @@ class MsaSampleProcessorInference(MsaSampleProcessor):
             sequence = input.msa_chain_data[rep_id].sequence
             if sequence is None or len(sequence) != query_seq.size:
                 continue
+            # The ignore is for the `np.ndarray[str]` annotation on
+            # rep_id_to_query_seq, which mypy rejects (the first type parameter
+            # of ndarray is the shape, not the element type).
             query_seqs[rep_id] = np.array(
                 [list(sequence.upper())], dtype=query_seq.dtype
             )  # type: ignore[assignment]

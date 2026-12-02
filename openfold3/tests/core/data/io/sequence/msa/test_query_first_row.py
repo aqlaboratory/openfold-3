@@ -69,9 +69,13 @@ def _chain(
     }
 
 
+# One chain ID per chain, in order; the tests use at most four chains.
+CHAIN_IDS = "ABCD"
+
+
 def _build_query(root: Path, fmt: str, chains: list[dict], **flags) -> Query:
     entries = []
-    for chain_id, chain in zip("ABCD", chains, strict=False):
+    for chain_id, chain in zip(CHAIN_IDS[: len(chains)], chains, strict=True):
         entry = {
             "molecule_type": chain["molecule_type"],
             "chain_ids": [chain_id],
@@ -248,7 +252,7 @@ def test_tolerated_query_row_is_replaced_by_sequence(tmp_path, fmt, chains):
         warnings.simplefilter("ignore", UserWarning)
         msa_array_collection = process(query, MSA_SETTINGS)
 
-    for chain_id, chain in zip("ABCD", chains, strict=False):
+    for chain_id, chain in zip(CHAIN_IDS[: len(chains)], chains, strict=True):
         query_seq = msa_array_collection.chain_id_to_query_seq[chain_id]
         assert "".join(query_seq.msa[0]) == chain["sequence"]
 
