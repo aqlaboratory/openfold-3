@@ -14,12 +14,16 @@
 
 """Tests for the read-only SQLite key/value helper and its writer."""
 
+import multiprocessing
 import os
 import sqlite3
 import threading
 import time
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from datetime import date
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import quote
 
 import pytest
@@ -32,6 +36,15 @@ from openfold3.core.data.primitives.caches.sqlite_kv import (
 )
 
 CCD_EXCERPT = Path(__file__).parents[4] / "test_data" / "ccd" / "components.excerpt.cif"
+
+#: Seconds an interleaving test waits for a step of another thread; steps take
+#: microseconds, so this is reached only when the test fails
+_STEP_TIMEOUT = 10
+#: Work of the stress test: reopens of the file, and the reads that overlap them
+_N_REOPENS = 1000
+_MIN_READS = 10_000
+#: Seconds after which the stress test gives up; the work takes about one
+_STRESS_TIMEOUT = 120
 
 
 def test_get_and_has(tmp_path):
@@ -102,38 +115,194 @@ def test_writer_failure_leaves_nothing(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
-def test_stalled_job_thread_reads_ccd_while_next_job_opens_it(tmp_path):
-    """A timed-out preparation job's thread keeps reading its CCD while the next
-    job opens (checks and closes) the same file in the main thread."""
-    path = tmp_path / "ccd.sqlite"
-    write_ccd_sqlite(CCD_EXCERPT, path, source_date=date(2024, 1, 1))
+class _HookedLock:
+    """Stands in for a connection's lock, and calls ``before_acquire(lock)`` in every
+    thread that is about to take it."""
+
+    def __init__(self, before_acquire) -> None:
+        self._lock = threading.Lock()
+        self._before_acquire = before_acquire
+
+    def __enter__(self) -> None:
+        self._before_acquire(self._lock)
+        self._lock.acquire()
+
+    def __exit__(self, *exc) -> None:
+        self._lock.release()
+
+
+def test_close_waits_for_a_read_in_flight(tmp_path):
+    """A connection is not closed while another thread runs a statement on it."""
+    path = tmp_path / "kv.sqlite"
+    write_sqlite_kv(path, [("a", b"1")])
+    events = []
+    reading = threading.Event()
+    finish_read = threading.Event()
+    # The closing thread either waits for the lock, or closes the connection
+    closer_moved = threading.Event()
+
+    def note_wait_for_lock(lock):
+        if lock.locked():
+            closer_moved.set()
+
+    class Connection(sqlite_kv._SharedConnection):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.lock = _HookedLock(note_wait_for_lock)
+
+        def execute(self, sql, *args):
+            if not sql.startswith("SELECT"):
+                return super().execute(sql, *args)
+            events.append("read starts")
+            reading.set()
+            assert finish_read.wait(_STEP_TIMEOUT)
+            cursor = super().execute(sql, *args)
+            events.append("read ends")
+            return cursor
+
+        def close(self):
+            events.append("close")
+            closer_moved.set()
+            super().close()
+
+    with (
+        patch.object(sqlite_kv, "_SharedConnection", Connection),
+        ThreadPoolExecutor(2) as threads,
+    ):
+        try:
+            read = threads.submit(ReadOnlySQLite(path).get, "a")
+            assert reading.wait(_STEP_TIMEOUT)
+            close = threads.submit(sqlite_kv.close_connection, path)
+            assert closer_moved.wait(_STEP_TIMEOUT)
+            events_during_read = list(events)
+        finally:
+            finish_read.set()
+        assert read.result(_STEP_TIMEOUT) == b"1"
+        close.result(_STEP_TIMEOUT)
+
+    assert events_during_read == ["read starts"]
+    assert events == ["read starts", "read ends", "close"]
+
+
+def test_read_reconnects_when_its_connection_was_closed(tmp_path):
+    """A read whose connection is closed by another thread, after it took the
+    connection from the registry and before it used it, reads from a new one."""
+    path = tmp_path / "kv.sqlite"
+    write_sqlite_kv(path, [("a", b"1")])
+    connections = []
+    took_connection = threading.Event()
+    closed = threading.Event()
+
+    def hold_first_user(lock):
+        if not took_connection.is_set():
+            took_connection.set()
+            assert closed.wait(_STEP_TIMEOUT)
+
+    class Connection(sqlite_kv._SharedConnection):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            connections.append(self)
+            if len(connections) == 1:
+                self.lock = _HookedLock(hold_first_user)
+
+    with (
+        patch.object(sqlite_kv, "_SharedConnection", Connection),
+        ThreadPoolExecutor(1) as threads,
+    ):
+        try:
+            read = threads.submit(ReadOnlySQLite(path).get, "a")
+            assert took_connection.wait(_STEP_TIMEOUT)
+            sqlite_kv.close_connection(path)
+        finally:
+            closed.set()
+        assert read.result(_STEP_TIMEOUT) == b"1"
+
+    first, second = connections
+    assert first.is_closed
+    assert not second.is_closed
+    sqlite_kv.close_connection(path)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="write_sqlite_kv closes this process's connection before it replaces the "
+    "file, so a read in between reconnects to the old file and keeps it",
+)
+def test_read_during_overwrite_does_not_keep_the_old_file(tmp_path):
+    path = tmp_path / "kv.sqlite"
+    write_sqlite_kv(path, [("a", b"1")])
+    db = ReadOnlySQLite(path)
+    replace = os.replace
+
+    def read_then_replace(src, dst):
+        # A read of another thread, just before the new file is moved into place
+        assert db.get("a") == b"1"
+        replace(src, dst)
+
+    with patch.object(sqlite_kv.os, "replace", read_then_replace):
+        write_sqlite_kv(path, [("a", b"2")], overwrite=True)
+
+    assert db.get("a") == b"2"
+
+
+def _read_ccd_while_reopening_it(path: Path) -> list[str]:
+    """One thread reads the CCD in a loop while the main thread opens (checks and
+    closes) the same file ``_N_REOPENS`` times. Returns what went wrong."""
     stalled = ReadOnlySQLite(path)
     comp_ids = ["ALA", "GLY", "SER", "HOH", "MSE"]
     expected = {comp_id: stalled.get(f"c/{comp_id}") for comp_id in comp_ids}
     stop = threading.Event()
     problems = []
+    n_reads = 0
 
     def stalled_job():
-        i = 0
+        nonlocal n_reads
         while not stop.is_set():
-            comp_id = comp_ids[i % len(comp_ids)]
+            comp_id = comp_ids[n_reads % len(comp_ids)]
             try:
                 if stalled.get(f"c/{comp_id}") != expected[comp_id]:
                     problems.append(comp_id)
             except Exception as e:  # noqa: BLE001
                 problems.append(repr(e))
-            i += 1
+            n_reads += 1
 
     thread = threading.Thread(target=stalled_job)
     thread.start()
     try:
-        deadline = time.monotonic() + 1.0
-        n_jobs = 0
-        while time.monotonic() < deadline:
+        deadline = time.monotonic() + _STRESS_TIMEOUT
+        n_reopens = 0
+        # The first problem ends the run
+        while not problems and (n_reopens < _N_REOPENS or n_reads < _MIN_READS):
+            if time.monotonic() > deadline:
+                problems.append(
+                    f"only {n_reopens} reopens and {n_reads} reads after "
+                    f"{_STRESS_TIMEOUT} s"
+                )
+                break
             open_ccd(path)
-            n_jobs += 1
+            n_reopens += 1
     finally:
         stop.set()
         thread.join()
-    assert n_jobs > 0
+    return problems
+
+
+def test_stalled_job_thread_reads_ccd_while_next_job_opens_it(tmp_path):
+    """A timed-out preparation job's thread keeps reading its CCD while the next
+    job opens (checks and closes) the same file in the main thread.
+
+    Run in a process of its own: unserialised use of a connection crashes the
+    interpreter, which must fail this test and not end the test run.
+    """
+    path = tmp_path / "ccd.sqlite"
+    write_ccd_sqlite(CCD_EXCERPT, path, source_date=date(2024, 1, 1))
+
+    with ProcessPoolExecutor(
+        1, mp_context=multiprocessing.get_context("spawn")
+    ) as process:
+        try:
+            problems = process.submit(_read_ccd_while_reopening_it, path).result()
+        except BrokenProcessPool:
+            pytest.fail("the process reading and reopening the CCD crashed")
+
     assert problems == []
