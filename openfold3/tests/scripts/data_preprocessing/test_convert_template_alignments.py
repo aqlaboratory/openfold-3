@@ -18,8 +18,10 @@ import json
 import signal
 import sqlite3
 import threading
+from concurrent.futures import Future, ProcessPoolExecutor, wait
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from click.testing import CliRunner
@@ -95,6 +97,76 @@ def test_convert(tmp_path, alignment_root):
     with open_alignment_reader(store.source("3emp_A"), settings=TRAINING) as reader:
         assert reader.empty_file
     assert not store.has_entry("4dna_A")
+
+
+class _RecordingExecutor(ProcessPoolExecutor):
+    """A process pool that keeps every future it was asked for."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.futures: list[Future] = []
+
+    def submit(self, fn, /, *args, **kwargs) -> Future:
+        future = super().submit(fn, *args, **kwargs)
+        self.futures.append(future)
+        return future
+
+
+def test_entries_waiting_for_the_writer_are_bounded(tmp_path):
+    """A writer slower than the workers must not let the encoded entries pile up in
+    the converting process: the workers are given only a bounded amount of work
+    ahead of it."""
+    workers = 2
+    # Tasks the workers may be ahead of the writer, plus the one it is writing
+    max_tasks_ahead = script._BUFFERED_CHUNKS_PER_WORKER * workers + 1
+    max_entries_held = max_tasks_ahead * script._CHUNKSIZE
+    n_representatives = 4 * max_entries_held
+
+    root = tmp_path / "pdb_full"
+    rows = synthetic_alignment(5, n_match=40)
+    for i in range(n_representatives):
+        write_sto(
+            root / f"{i:04d}_A" / "hmm_output.sto", rows, rf=match_mask(rows[0].columns)
+        )
+
+    executors: list[_RecordingExecutor] = []
+
+    def recording_executor(*args, **kwargs) -> _RecordingExecutor:
+        executors.append(_RecordingExecutor(*args, **kwargs))
+        return executors[-1]
+
+    write_alignment_store = script.write_alignment_store
+    entries_held: list[int] = []
+
+    def stalled_write(out, entries, **kwargs):
+        def stall_on_first_entry():
+            for i, entry in enumerate(entries):
+                if i == 0:
+                    # The writer does not come back for its second entry until the
+                    # workers have finished everything they were given
+                    (executor,) = executors
+                    given = list(executor.futures)
+                    _, unfinished = wait(given, timeout=120)
+                    assert not unfinished
+                    entries_held.append(sum(len(f.result()) for f in given))
+                yield entry
+
+        write_alignment_store(out, stall_on_first_entry(), **kwargs)
+
+    out = tmp_path / "store.sqlite"
+    with (
+        patch.object(script, "ProcessPoolExecutor", recording_executor),
+        patch.object(script, "write_alignment_store", stalled_write),
+    ):
+        result = _invoke(root, out, "--workers", workers)
+
+    assert result.exit_code == 0, result.output
+    assert f"Wrote {n_representatives} entries to {out}" in result.output
+    (held,) = entries_held
+    assert held <= max_entries_held, (
+        f"{held} of {n_representatives} encoded entries were held while the writer "
+        "was on its first"
+    )
 
 
 def test_refuses_existing_output(tmp_path, alignment_root):

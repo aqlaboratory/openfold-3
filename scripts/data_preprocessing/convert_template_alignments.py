@@ -40,6 +40,12 @@ from openfold3.core.data.io.sequence.template_alignment.sqlite_chunks import (
 
 logger = logging.getLogger(__name__)
 
+# Representatives per worker task
+_CHUNKSIZE = 8
+# Worker tasks submitted but not yet written, per worker: one running and one waiting
+# for the writer, so workers stay busy without the backlog growing
+_BUFFERED_CHUNKS_PER_WORKER = 2
+
 
 def _keys(alignment_root: Path) -> list[str]:
     """The representatives, in the order of their store records (``<rep>|...``)."""
@@ -103,7 +109,16 @@ def main(alignment_root: Path, filename: str, out: Path, workers: int) -> None:
         try:
             write_alignment_store(
                 out,
-                entries(executor.map(encode, keys, chunksize=8)),
+                # buffersize bounds the encoded entries waiting for the writer, which
+                # would otherwise all be held in this process if it falls behind
+                entries(
+                    executor.map(
+                        encode,
+                        keys,
+                        chunksize=_CHUNKSIZE,
+                        buffersize=_BUFFERED_CHUNKS_PER_WORKER * workers,
+                    )
+                ),
                 source_root=alignment_root,
             )
         finally:
