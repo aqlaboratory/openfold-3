@@ -118,7 +118,8 @@ def build_template_metadata(
         FileExistsError:
             If an output exists.
         TemplateMetadataBuildError:
-            If a release date is later than the snapshot date. Nothing is published.
+            If the mirror has no ``<pdb>.cif`` files, or a release date is later than
+            the snapshot date. Nothing is published.
     """
     for path in (output_path, structure_array_directory):
         if path.exists():
@@ -130,6 +131,11 @@ def build_template_metadata(
     ccd.close()
 
     entries = mirror_entries(mmcif_directory)
+    if not entries:
+        raise TemplateMetadataBuildError(
+            f"No <pdb_id>.cif files in {mmcif_directory}. The mirror must be flat "
+            "and uncompressed."
+        )
     logger.info(
         f"Building template metadata for {len(entries)} entries of {mmcif_directory} "
         f"with {n_processes} processes"

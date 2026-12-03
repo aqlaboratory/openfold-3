@@ -147,6 +147,21 @@ def test_cli_refuses_early_snapshot_date(mirror, template_ccd_sqlite, tmp_path):
     assert list(out.iterdir()) == []
 
 
+def test_cli_refuses_mirror_without_cif_files(template_ccd_sqlite, tmp_path):
+    # A gzipped mirror has no <pdb_id>.cif names, so no entry would be read
+    mirror = tmp_path / "mirror"
+    mirror.mkdir()
+    (mirror / "1ubq.cif.gz").write_bytes(b"")
+    out = tmp_path / "out"
+
+    result = _invoke(_args(mirror, template_ccd_sqlite, out))
+
+    assert result.exit_code == 1
+    assert "No <pdb_id>.cif files" in str(result.exception)
+    # Nothing is published
+    assert not out.exists()
+
+
 def test_cli_usage_errors(mirror, template_ccd_sqlite, tmp_path):
     out = tmp_path / "out"
     args = _args(mirror, template_ccd_sqlite, out)
