@@ -167,7 +167,7 @@ def write_sqlite_kv(
         overwrite (bool):
             If False, an existing ``path`` raises ``FileExistsError``. If True,
             ``path`` is replaced, and this process's connection to the old file is
-            closed first.
+            then closed, so later reads see the new file.
     """
     path = Path(path)
     if path.exists() and not overwrite:
@@ -186,7 +186,9 @@ def write_sqlite_kv(
                 conn.executemany("INSERT INTO kv (key, data) VALUES (?, ?)", items)
         finally:
             conn.close()
-        close_connection(path)
+        # Replace, then close: a connection closed before the replace could be
+        # reopened on the old file by a read in between, and kept
         os.replace(tmp_path, path)
+        close_connection(path)
     finally:
         tmp_path.unlink(missing_ok=True)

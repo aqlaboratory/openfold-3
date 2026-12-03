@@ -223,12 +223,9 @@ def test_read_reconnects_when_its_connection_was_closed(tmp_path):
     sqlite_kv.close_connection(path)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="write_sqlite_kv closes this process's connection before it replaces the "
-    "file, so a read in between reconnects to the old file and keeps it",
-)
 def test_read_during_overwrite_does_not_keep_the_old_file(tmp_path):
+    """A read just before the new file is moved into place must not leave the
+    process connected to the old one."""
     path = tmp_path / "kv.sqlite"
     write_sqlite_kv(path, [("a", b"1")])
     db = ReadOnlySQLite(path)
