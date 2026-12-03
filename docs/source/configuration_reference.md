@@ -25,6 +25,7 @@ Defines overall experiment parameters, including execution mode and seed configu
 - `mode` *(ValidModeType)*: Experiment mode - `predict` or `train` (default: `predict`)
 - `output_dir` *(Path)*: Directory where outputs will be written (default: `./`)
 - `log_dir` *(Path | None)*: Directory for logs (default: `null`)
+- `fp32_matmul_precision` *(str)*: fp32 matmul precision, passed to [`torch.set_float32_matmul_precision`](https://docs.pytorch.org/docs/stable/generated/torch.set_float32_matmul_precision.html) - `highest`, `high` or `medium`. Also selects the precision of fp32 matmuls in OpenFold3's Triton kernels. The `--use_tf32` option of `run_openfold` overrides it: `true` sets `high`, `false` sets `highest` (default: `high` for `predict`, `highest` for `train`)
 - `seeds` *(int | list[int])*: Starting seed or list of random seeds for inference (default: `[42]`)
 - `num_seeds` *(int | None)*: Number of seeds to generate if only a starting seed is provided (default: `null`)
 - `use_msa_server` *(bool)*: Whether to use ColabFold MSA server (default: `true`)

@@ -894,6 +894,77 @@ class TestInferenceCommandLineSettings:
 
         assert getattr(expt_runner, setting) is case.expected
 
+    # The CLI arg wins when provided; otherwise the yaml value; otherwise the
+    # predict default ("high").
+    @pytest.mark.parametrize(
+        ("yaml_value", "use_tf32", "expected"),
+        [
+            pytest.param(None, None, "high", id="yaml_unset+cli_omitted->high"),
+            pytest.param(None, "True", "high", id="yaml_unset+cli_true->high"),
+            pytest.param(None, "False", "highest", id="yaml_unset+cli_false->highest"),
+            pytest.param(
+                "highest", None, "highest", id="yaml_highest+cli_omitted->highest"
+            ),
+            pytest.param("highest", "True", "high", id="yaml_highest+cli_true->high"),
+            pytest.param(
+                "highest", "False", "highest", id="yaml_highest+cli_false->highest"
+            ),
+            pytest.param(
+                "medium", None, "medium", id="yaml_medium+cli_omitted->medium"
+            ),
+            pytest.param("medium", "True", "high", id="yaml_medium+cli_true->high"),
+            pytest.param(
+                "medium", "False", "highest", id="yaml_medium+cli_false->highest"
+            ),
+        ],
+    )
+    def test_use_tf32_and_yaml_precision_resolution(
+        self,
+        yaml_value,
+        use_tf32,
+        expected,
+        tmp_path,
+        monkeypatch,
+        minimal_query_json,
+        dummy_ckpt_file,
+    ):
+        """``--use_tf32`` (when given) overrides the yaml precision.
+
+        Unlike the flags above, ``--use_tf32`` is merged into the runner args in
+        ``run_openfold.predict``, so this goes through the CLI.
+        """
+        # predict also loads $OPENFOLD_CACHE/runner.yml
+        monkeypatch.setenv("OPENFOLD_CACHE", str(tmp_path / "cache"))
+        args = [
+            "predict",
+            "--query-json",
+            str(minimal_query_json),
+            "--inference-ckpt-path",
+            str(dummy_ckpt_file),
+            "--output-dir",
+            str(tmp_path / "output"),
+        ]
+        if yaml_value is not None:
+            runner_yaml = tmp_path / "runner.yml"
+            runner_yaml.write_text(
+                textwrap.dedent(f"""\
+                    experiment_settings:
+                        fp32_matmul_precision: {yaml_value}
+                    """)
+            )
+            args += ["--runner-yaml", str(runner_yaml)]
+        if use_tf32 is not None:
+            args += ["--use_tf32", use_tf32]
+
+        with patch(
+            "openfold3.entry_points.experiment_runner.InferenceExperimentRunner"
+        ) as mock_runner_class:
+            result = CliRunner().invoke(run_openfold.cli, args)
+
+        assert result.exit_code == 0, result.output
+        expt_config = mock_runner_class.call_args.args[0]
+        assert expt_config.experiment_settings.fp32_matmul_precision == expected
+
     def test_seeding_from_num_seeds(self, dummy_ckpt_file):
         expt_config = InferenceExperimentConfig(inference_ckpt_path=dummy_ckpt_file)
         num_seeds = 7
@@ -1022,9 +1093,6 @@ class TestInferenceCommandLineSettings:
                     str(minimal_query_json),
                     "--inference-ckpt-path",
                     str(dummy_ckpt_file),
-                    # TF32 is a process global setting that this test does not need
-                    "--use_tf32",
-                    "False",
                 ],
             )
 

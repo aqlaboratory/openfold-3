@@ -3750,8 +3750,6 @@ openfold3/projects/of3_all_atom/runner.py:0: note: Use "-> None" if function doe
 openfold3/projects/of3_all_atom/runner.py:0: note: Use "-> None" if function does not return a value
 openfold3/projects/of3_all_atom/runner.py:0: note: Use "-> None" if function does not return a value
 openfold3/projects/of3_all_atom/runner.py:0: note: Use https://github.com/hauntsaninja/no_implicit_optional to automatically upgrade your codebase
-openfold3/run_openfold.py:0: error: Call to untyped function "_enable_tf32" in typed context  [no-untyped-call]
-openfold3/run_openfold.py:0: error: Call to untyped function "_enable_tf32" in typed context  [no-untyped-call]
 openfold3/run_openfold.py:0: error: Call to untyped function "cleanup" in typed context  [no-untyped-call]
 openfold3/run_openfold.py:0: error: Function is missing a return type annotation  [no-untyped-def]
 openfold3/run_openfold.py:0: error: Function is missing a return type annotation  [no-untyped-def]

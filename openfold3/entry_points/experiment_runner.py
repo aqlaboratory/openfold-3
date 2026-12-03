@@ -152,6 +152,10 @@ class ExperimentRunner(ABC):
         # Set resource limits
         set_ulimits()
 
+        precision = self.experiment_config.experiment_settings.fp32_matmul_precision
+        torch.set_float32_matmul_precision(precision)
+        logger.info(f"Set fp32 matmul precision to {precision!r}")
+
     ###############
     # Model and dataset setup
     ###############
