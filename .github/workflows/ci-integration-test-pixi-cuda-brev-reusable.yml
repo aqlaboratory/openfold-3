@@ -145,13 +145,22 @@ jobs:
         # No -x: a fail-fast run measures only the code up to the first failure
         # and reports it as a collapsed coverage number. No -s: xdist workers
         # cannot stream output to the terminal.
+        #
+        # `-n 4`, not `-n auto`: each worker and its dataloader children hold
+        # several GB, and one worker per core exhausts this 62 GiB box.
+        #
+        # `--memory`: without a limit, running out of memory takes the runner
+        # agent down with the tests, and the job ends as "lost communication"
+        # with no log. With it the container is killed instead (exit 137) and
+        # the log survives.
         run: |
           docker run --rm --gpus all \
             --shm-size=8g \
+            --memory=56g --memory-swap=56g \
             -v ${{ github.workspace }}:/opt/openfold3 \
             -v ~/.openfold3:/root/.openfold3 \
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }} \
-            pytest openfold3/tests/ -vvv -n auto --dist loadgroup \
+            pytest openfold3/tests/ -vvv -n 4 --dist loadgroup \
               --cov=openfold3 --cov-report=xml --cov-report=term \
               -o faulthandler_timeout=900
 
