@@ -136,7 +136,10 @@ def _make_runner(output_dir: Path) -> InferenceExperimentRunner:
         pytest.skip("Example inference inputs are not available")
 
     runner_args = config_utils.load_yaml(DEFAULT_RUNNER_YAML)
-    runner_args.setdefault("experiment_settings", {})["seeds"] = [SEED]
+    experiment_settings = runner_args.setdefault("experiment_settings", {})
+    experiment_settings["seeds"] = [SEED]
+    # The precision is process global and tests must leave it at torch's default
+    experiment_settings["fp32_matmul_precision"] = "highest"
     runner_args.setdefault("data_module_args", {})["num_workers"] = 0
 
     inference_runner = InferenceExperimentRunner(

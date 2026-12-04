@@ -39,6 +39,9 @@ from openfold3.entry_points.validator import (
     TrainingExperimentConfig,
 )
 
+# The precision is process global and tests must leave it at torch's default
+_DEFAULT_PRECISION_SETTINGS = {"fp32_matmul_precision": "highest"}
+
 
 @pytest.fixture
 def default_ckpt_path():
@@ -153,7 +156,10 @@ class TestOF3ModelCheckpointing:
         the sequence, MSA and templates entirely.
         """
         inference_config = InferenceExperimentConfig.model_validate(
-            {"inference_ckpt_path": default_ckpt_path}
+            {
+                "inference_ckpt_path": default_ckpt_path,
+                "experiment_settings": _DEFAULT_PRECISION_SETTINGS,
+            }
         )
         inference_runner = InferenceExperimentRunner(
             inference_config, output_dir=tmp_path
@@ -188,7 +194,10 @@ class TestOF3ModelCheckpointing:
 
         # Load via InferenceExperimentRunner and assert the warning is issued
         inference_config = InferenceExperimentConfig.model_validate(
-            {"inference_ckpt_path": ckpt_with_no_version_path}
+            {
+                "inference_ckpt_path": ckpt_with_no_version_path,
+                "experiment_settings": _DEFAULT_PRECISION_SETTINGS,
+            }
         )
         inference_runner = InferenceExperimentRunner(
             inference_config, output_dir=tmp_path
@@ -211,7 +220,10 @@ class TestOF3ModelCheckpointing:
 
         # Load via InferenceExperimentRunner and assert the error is raised
         inference_config = InferenceExperimentConfig.model_validate(
-            {"inference_ckpt_path": ckpt_with_wrong_version_path}
+            {
+                "inference_ckpt_path": ckpt_with_wrong_version_path,
+                "experiment_settings": _DEFAULT_PRECISION_SETTINGS,
+            }
         )
         inference_runner = InferenceExperimentRunner(
             inference_config, output_dir=tmp_path
@@ -235,7 +247,10 @@ class TestOF3ModelCheckpointing:
 
         # Load via InferenceExperimentRunner and assert the warning is issued
         inference_config = InferenceExperimentConfig.model_validate(
-            {"inference_ckpt_path": bad_ckpt_with_missing_fields}
+            {
+                "inference_ckpt_path": bad_ckpt_with_missing_fields,
+                "experiment_settings": _DEFAULT_PRECISION_SETTINGS,
+            }
         )
         inference_runner = InferenceExperimentRunner(
             inference_config, output_dir=tmp_path

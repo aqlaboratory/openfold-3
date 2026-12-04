@@ -209,7 +209,10 @@ def measure_samples(
     return [measure(Structure.from_cif(cif)) for cif in sample_cifs]
 
 
+# The precision is process global and tests must leave it at torch's default
 inference_test_yaml_str = textwrap.dedent("""\
+    experiment_settings:
+      fp32_matmul_precision: highest
     model_update:
       presets:
         - predict

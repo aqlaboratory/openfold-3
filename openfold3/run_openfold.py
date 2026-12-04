@@ -22,17 +22,31 @@ Main run script for OpenFold3. Please see the README for usage details.
 import logging
 import os
 from pathlib import Path
+from typing import Any
 
 import click
 
 from openfold3.core.config import config_utils
-from openfold3.entry_points.import_utils import (
-    _configure_torch_backend,
-    _enable_tf32,
-)
+from openfold3.entry_points.import_utils import _configure_torch_backend
 from openfold3.entry_points.parameters import DEFAULT_CACHE_PATH
 
 logger = logging.getLogger(__name__)
+
+_USE_TF32_HELP = (
+    "Shortcut for experiment_settings.fp32_matmul_precision: true sets 'high'"
+    " (TF32 or an equivalent), false sets 'highest'. If unset, the value from the"
+    " runner yaml (or the default) is used."
+)
+
+
+def _apply_use_tf32(runner_args: dict[str, Any], use_tf32: bool | None) -> None:
+    """Merge the ``--use_tf32`` override, if given, into ``runner_args``."""
+    if use_tf32 is None:
+        return
+    precision = "high" if use_tf32 else "highest"
+    config_utils.deep_update(
+        runner_args, {"experiment_settings": {"fp32_matmul_precision": precision}}
+    )
 
 
 @click.group()
@@ -59,19 +73,17 @@ def cli():
 @click.option(
     "--use_tf32",
     type=bool,
-    default=False,
-    help="Use tf32 precision",
+    default=None,
+    help=_USE_TF32_HELP + " The default for training is 'highest'.",
 )
 def train(
     runner_yaml: Path,
     seed: int | None = None,
     data_seed: int | None = None,
-    use_tf32: bool = False,
+    use_tf32: bool | None = None,
 ):
     """Perform a training experiment with a preprepared dataset cache."""
     _configure_torch_backend()
-    if use_tf32:
-        _enable_tf32()
 
     from openfold3.entry_points.experiment_runner import (
         TrainingExperimentRunner,
@@ -88,6 +100,8 @@ def train(
 
     if data_seed is not None:
         runner_dict["data_module_args"]["data_seed"] = data_seed
+
+    _apply_use_tf32(runner_dict, use_tf32)
 
     expt_config = TrainingExperimentConfig.model_validate(runner_dict)
 
@@ -187,8 +201,8 @@ def train(
 @click.option(
     "--use_tf32",
     type=bool,
-    default=True,
-    help="Use tf32 precision",
+    default=None,
+    help=_USE_TF32_HELP + " The default for prediction is 'high'.",
 )
 def predict(
     query_json: Path,
@@ -201,12 +215,10 @@ def predict(
     use_templates: bool | None = None,
     output_dir: Path | None = None,
     cluster_environment: str | None = None,
-    use_tf32: bool = True,
+    use_tf32: bool | None = None,
 ):
     """Perform inference on a set of queries defined in the query_json."""
     _configure_torch_backend()
-    if use_tf32:
-        _enable_tf32()
 
     from openfold3.entry_points.experiment_runner import (
         InferenceExperimentRunner,
@@ -239,6 +251,8 @@ def predict(
             runner_args,
             {"pl_trainer_args": {"cluster_environment": cluster_environment}},
         )
+
+    _apply_use_tf32(runner_args, use_tf32)
 
     expt_config = InferenceExperimentConfig(
         inference_ckpt_path=inference_ckpt_path,

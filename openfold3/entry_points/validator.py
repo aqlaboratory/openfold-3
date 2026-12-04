@@ -48,6 +48,7 @@ from openfold3.projects.of3_all_atom.project_entry import ModelUpdate
 logger = logging.getLogger(__name__)
 
 ValidModeType = Literal["train", "predict", "eval", "test"]
+ValidFp32MatmulPrecisionType = Literal["highest", "high", "medium"]
 
 
 class CheckpointConfig(BaseModel):
@@ -219,6 +220,8 @@ class ExperimentSettings(BaseModel):
     mode: ValidModeType
     output_dir: Path = Path("./")
     log_dir: Path | None = None
+    # torch.set_float32_matmul_precision including for custom Triton kernels.
+    fp32_matmul_precision: ValidFp32MatmulPrecisionType = "highest"
 
     @field_validator("output_dir", mode="after")
     def create_output_dir(cls, value: Path):
@@ -353,6 +356,7 @@ class InferenceExperimentSettings(ExperimentSettings):
     """General settings specific for inference experiments"""
 
     mode: ValidModeType = "predict"
+    fp32_matmul_precision: ValidFp32MatmulPrecisionType = "high"
     seeds: int | list[int] = [42]
     num_seeds: int | None = None
     use_msa_server: bool = True
