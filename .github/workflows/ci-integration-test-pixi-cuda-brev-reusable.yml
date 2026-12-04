@@ -55,7 +55,9 @@ jobs:
     runs-on: ${{ fromJSON(needs.start-brev-runner.outputs.instances) }}
     needs:
       - start-brev-runner
-    timeout-minutes: 60
+    # The GPU-only selection took ~40 min; this adds the rest of the suite and
+    # the tracing overhead on the serialised slow tests.
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: write
@@ -130,14 +132,77 @@ jobs:
           fi
 
       - name: Run integration test
+        # The whole suite under coverage, not just `-m "slow or gpu"`. The PR
+        # tier runs on a CPU-only box with no weights, so every accelerator-gated
+        # test self-skips there; running everything here is what lets one
+        # .coverage file span the CPU and GPU paths, with no `coverage combine`
+        # across workflows.
+        #
+        # `--dist loadgroup`: the conftest puts every `slow` and `gpu` test in
+        # one xdist group, which loadgroup runs on a single worker, so those
+        # serialise on the one GPU while the CPU-bound rest fans out.
+        #
+        # No -x: a fail-fast run measures only the code up to the first failure
+        # and reports it as a collapsed coverage number. No -s: xdist workers
+        # cannot stream output to the terminal.
+        #
+        # `-n 2`, not `-n auto`: the serialised accelerator tests hold tens of GB
+        # of host memory on their own and each further worker adds ~11 GB, so
+        # two is what fits this 62 GiB box (g5.4xlarge and g6.4xlarge are the
+        # same size). More would not be faster either: the accelerator tests
+        # take longer on one worker than the rest of the suite does on the
+        # other.
+        #
+        # `--memory`: without a limit, running out of memory takes the runner
+        # agent down with the tests, and the job ends as "lost communication"
+        # with no log. With it the container is killed instead (exit 137) and
+        # the log survives.
         run: |
           docker run --rm --gpus all \
             --shm-size=8g \
+            --memory=56g --memory-swap=56g \
             -v ${{ github.workspace }}:/opt/openfold3 \
             -v ~/.openfold3:/root/.openfold3 \
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }} \
-            pytest -x openfold3/tests/ -m "slow or gpu" -vvv -s \
+            pytest openfold3/tests/ -vvv -n 2 --dist loadgroup \
+              --cov=openfold3 --cov-report=xml --cov-report=term \
               -o faulthandler_timeout=900
+
+      - name: Upload coverage report
+        # Runs on failure too: a partial result is still worth collecting.
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-report-integration-brev-${{ inputs.pixi_env }}
+          path: |
+            coverage.xml
+            .coverage
+          include-hidden-files: true
+          retention-days: 30
+
+      - name: Publish coverage summary
+        # Puts the number on the job summary page so reading it does not mean
+        # downloading an artifact.
+        if: always()
+        run: |
+          if [ ! -f coverage.xml ]; then
+            echo "No coverage.xml produced -- the test run likely died early." \
+              >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import xml.etree.ElementTree as ET
+
+          root = ET.parse("coverage.xml").getroot()
+          covered = int(root.get("lines-covered"))
+          valid = int(root.get("lines-valid"))
+          print("## Coverage — full suite on GPU (${{ inputs.pixi_env }})")
+          print()
+          print(f"**{float(root.get('line-rate')) * 100:.1f}%** ({covered:,} / {valid:,} lines)")
+          print()
+          print("Whole suite in one pass on a GPU runner, so this covers the")
+          print("accelerator paths the CPU-only PR tier has to skip.")
+          PY
 
   stop-brev-runner:
     runs-on: ubuntu-latest
