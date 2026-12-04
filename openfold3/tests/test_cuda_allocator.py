@@ -157,7 +157,11 @@ def test_fragmentation_stays_sensible(workloads):
 # Inactive split bytes with expandable segments off depend on how kernel
 # workspaces happen to pack into blocks, and swing by tens of percent across
 # GPUs and torch/cuDNN versions; test_per_crop_off_vs_on covers the "on" case.
-_UNPINNED_METRICS = {"off_peak_inactive_split_bytes"}
+# Segment counts with expandable segments off depend on how the allocator
+# carves its cudaMalloc calls, which changes across torch versions (~7% fewer
+# segments from torch 2.12 to 2.15 on the same GPU) while the byte counts
+# pinned here hold steady.
+_UNPINNED_METRICS = {"off_peak_inactive_split_bytes", "off_peak_segments"}
 
 
 def test_matches_snapshot(workloads, ndarrays_regression):
