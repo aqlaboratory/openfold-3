@@ -2213,3 +2213,26 @@ All three tracked jobs passed clean tonight — second consecutive all-green nig
 | test-pixi-amd | **SKIPPED** | — | same guard |
 
 Expected skip on the secondary slot (intended for other repos, not `aqlaboratory/openfold-3`) — same pattern as every prior night in this log. Does not affect the day's coverage line above (based on the primary slot, run #430, per this log's established convention).
+
+## 2026-12-04
+
+### Run #432 — primary nightly (schedule `17 3 * * *`, main @ `5622d04` (merge PR #507 "fix: use the chain's sequence as the MSA query row for mutants reusing wild-type MSAs", Panos Tsampanis; new since run #430/#431's `00b888b`), [47258757855](https://github.com/aqlaboratory/openfold-3/actions/runs/47258757855))
+
+| Job | State | Duration | Notes |
+|-----|-------|----------|-------|
+| test-pixi-cuda-brev (openfold3-cuda12) | **PASSED** | 29m15s | `test-openfold-docker-pixi` 03:29:28–03:58:43. |
+| test-pixi-cuda-brev (openfold3-cuda13) | **PASSED** | 26m54s | `test-openfold-docker-pixi` 03:29:33–03:56:27. |
+| test-pixi-amd (openfold3-rocm7) | **PASSED** | 47m14s | `test-openfold-docker-pixi-amd` 03:23:05–04:10:19. |
+
+**2026-12-04: 3/3 passed · 0 skipped · 0 queued · 0 need attention**
+
+Third consecutive all-green night (12-02 through 12-04). Main advanced from `00b888b` (PR #444, integer-overflow fix in paired MSA row ranking) to `5622d04` (PR #507, fix for the MSA query row used by mutants reusing wild-type MSAs); that diff touches MSA logic directly but had no bearing on tonight's clean result. Note: a fourth job in this run, `test-pixi-amd (openfold3-rocm10)` (not one of this log's three tracked jobs), was **cancelled** after exactly 1h00m21s (04:10:21–05:10:42) — consistent with hitting its 60-minute `timeout-minutes` cap, the identical duration seen for 12-03's rocm10 cancellation — not counted in the coverage line above per this log's established scope, and not classified further since rocm10 is out of scope. No new entries required in `aws-outage-failures.md` or `test-failures.md` tonight.
+
+### Run #433 — secondary nightly (schedule `17 4 * * *`, main @ `5622d04` (unchanged), [47265708485](https://github.com/aqlaboratory/openfold-3/actions/runs/47265708485))
+
+| Job | State | Duration | Notes |
+|-----|-------|----------|-------|
+| test-pixi-cuda-brev | **SKIPPED** | — | `if:` guard: `github.event_name != 'schedule' \|\| (vars.RUN_NIGHTLY == 'true' && github.event.schedule == vars.NIGHTLY_CRON)` evaluated false on this slot (`17 4 * * *`) — job-level skip before matrix expansion |
+| test-pixi-amd | **SKIPPED** | — | same guard |
+
+Expected skip on the secondary slot (intended for other repos, not `aqlaboratory/openfold-3`) — same pattern as every prior night in this log. Does not affect the day's coverage line above (based on the primary slot, run #432, per this log's established convention).
