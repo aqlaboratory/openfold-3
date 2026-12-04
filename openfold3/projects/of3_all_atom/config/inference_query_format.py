@@ -146,6 +146,36 @@ class Chain(BaseModel):
         return self
 
     @model_validator(mode="after")
+    def validate_non_canonical_residue_positions(self) -> "Chain":
+        """Require non-canonical residue positions to lie within the sequence.
+
+        Positions are 1-based; one outside the sequence would otherwise be silently
+        ignored when the structure is built.
+        """
+        if not self.non_canonical_residues:
+            return self
+
+        if self.sequence is None:
+            raise ValueError(
+                f"Chain {self.chain_ids}: 'non_canonical_residues' requires a "
+                "'sequence'"
+            )
+
+        out_of_range = sorted(
+            pos
+            for pos in self.non_canonical_residues
+            if not 1 <= pos <= len(self.sequence)
+        )
+        if out_of_range:
+            raise ValueError(
+                f"Chain {self.chain_ids}: 'non_canonical_residues' positions "
+                f"{out_of_range} are outside the sequence; positions are 1-based "
+                f"and must be between 1 and {len(self.sequence)}"
+            )
+
+        return self
+
+    @model_validator(mode="after")
     def validate_template_inputs(self) -> "Chain":
         """Validate template input consistency."""
         if (

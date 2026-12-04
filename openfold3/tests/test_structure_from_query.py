@@ -314,3 +314,45 @@ def test_smiles_ligand_name_conflicts(chains, match):
     query = Query.model_validate({"chains": chains})
     with pytest.raises(ValueError, match=match):
         structure_with_ref_mols_from_query(query)
+
+
+@pytest.mark.parametrize(
+    ("non_canonical_residues", "match"),
+    [
+        pytest.param({"0": "MHO"}, r"\[0\]", id="zero-based"),
+        pytest.param({"5": "MHO"}, r"\[5\]", id="past-the-end"),
+        pytest.param({"-1": "MHO"}, r"\[-1\]", id="negative"),
+    ],
+)
+def test_non_canonical_residue_positions_must_lie_in_sequence(
+    non_canonical_residues, match
+):
+    chain = {
+        "molecule_type": "protein",
+        "chain_ids": "A",
+        "sequence": "MACH",
+        "non_canonical_residues": non_canonical_residues,
+    }
+    with pytest.raises(ValueError, match=match):
+        Query.model_validate({"chains": [chain]})
+
+
+def test_non_canonical_residues_require_sequence():
+    chain = {
+        "molecule_type": "protein",
+        "chain_ids": "A",
+        "non_canonical_residues": {"1": "MHO"},
+    }
+    with pytest.raises(ValueError, match="requires a 'sequence'"):
+        Query.model_validate({"chains": [chain]})
+
+
+def test_non_canonical_residues_at_sequence_ends_are_accepted():
+    chain = {
+        "molecule_type": "protein",
+        "chain_ids": "A",
+        "sequence": "MACH",
+        "non_canonical_residues": {"1": "MHO", "4": "MHO"},
+    }
+    query = Query.model_validate({"chains": [chain]})
+    assert query.chains[0].non_canonical_residues == {1: "MHO", 4: "MHO"}
