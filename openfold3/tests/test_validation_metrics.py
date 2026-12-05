@@ -848,6 +848,43 @@ class TestDockQFullComplex(unittest.TestCase):
         # Should return empty dict
         self.assertEqual(len(result), 0)
 
+    def test_dockq_full_complex_side_chain_only_interface(self):
+        """An interface skipped for lack of backbone atoms leaves no partial entry.
+
+        Chain B has contacts but only side-chain atoms, so the interface is skipped
+        after its contacts are counted. All per-pair dicts must still share keys.
+        """
+        features = build_two_chain_protein_complex(
+            chain_a_length=3,
+            chain_b_length=3,
+            interface_distance=4.0,
+        )
+        is_chain_b = features["asym_id_atomized"][0, 0] == 2
+        side_chain_names = ["CB", "CG", "CD", "CE"] * 3
+        features["ref_atom_name_chars_atomized"][:, :, is_chain_b] = torch.stack(
+            [encode_atom_name(name) for name in side_chain_names]
+        )
+        kwargs = dict(
+            pred_coords=features["coords"],
+            gt_coords=features["coords"],
+            all_atom_mask=features["all_atom_mask"],
+            asym_id_atomized=features["asym_id_atomized"],
+            res_id_atomized=features["res_id_atomized"],
+            ref_atom_name_chars_atomized=features["ref_atom_name_chars_atomized"],
+            inter_filter_atomized=features["inter_filter_atomized"],
+            is_protein_atomized=features["is_protein_atomized"],
+            is_rna_atomized=features["is_rna_atomized"],
+            is_dna_atomized=features["is_dna_atomized"],
+        )
+
+        pair_result = dockq(**kwargs)
+        self.assertEqual(len(pair_result.chain_pair_to_dockq), 0)
+        self.assertEqual(len(pair_result.chain_pair_to_n_contacts), 0)
+        self.assertEqual(len(pair_result.chain_pair_to_n_if_res), 0)
+
+        # Used to raise "DockQResult keys don't match."
+        self.assertEqual(len(dockq_full_complex(**kwargs)), 0)
+
 
 class TestGetAbAgMetrics(unittest.TestCase):
     def test_get_ab_ag_metrics_keys(self):
