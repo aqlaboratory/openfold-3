@@ -314,3 +314,48 @@ def test_smiles_ligand_name_conflicts(chains, match):
     query = Query.model_validate({"chains": chains})
     with pytest.raises(ValueError, match=match):
         structure_with_ref_mols_from_query(query)
+
+
+@pytest.mark.parametrize(
+    ("chains", "match"),
+    [
+        pytest.param(
+            [
+                {"molecule_type": "protein", "chain_ids": "A", "sequence": "MACH"},
+                {"molecule_type": "ligand", "chain_ids": "A", "ccd_codes": "ATP"},
+            ],
+            r"\['A'\]",
+            id="across-chains",
+        ),
+        pytest.param(
+            [
+                {
+                    "molecule_type": "protein",
+                    "chain_ids": ["A", "B", "A"],
+                    "sequence": "MACH",
+                },
+            ],
+            r"\['A'\]",
+            id="within-one-chain",
+        ),
+    ],
+)
+def test_chain_ids_must_be_unique(chains, match):
+    with pytest.raises(ValueError, match=match):
+        Query.model_validate({"chains": chains})
+
+
+def test_distinct_chain_ids_are_accepted():
+    query = Query.model_validate(
+        {
+            "chains": [
+                {
+                    "molecule_type": "protein",
+                    "chain_ids": ["A", "B"],
+                    "sequence": "MACH",
+                },
+                {"molecule_type": "ligand", "chain_ids": "C", "ccd_codes": "ATP"},
+            ]
+        }
+    )
+    assert [c.chain_ids for c in query.chains] == [["A", "B"], ["C"]]
