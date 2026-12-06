@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections import Counter
 from typing import Annotated, Any, NamedTuple
 
 from pydantic import (
@@ -185,6 +186,24 @@ class Query(BaseModel):
     use_main_msas: bool = True
     covalent_bonds: list[Bond] | None = None
     pocket_constraint: PocketConstraint | None = None
+
+    @model_validator(mode="after")
+    def validate_unique_chain_ids(self) -> "Query":
+        """Require every chain ID in the query to be unique.
+
+        Chains sharing an ID would otherwise be silently merged into one chain.
+        """
+        chain_id_counts = Counter(
+            chain_id for chain in self.chains for chain_id in chain.chain_ids
+        )
+        duplicates = sorted(
+            chain_id for chain_id, count in chain_id_counts.items() if count > 1
+        )
+        if duplicates:
+            raise ValueError(
+                f"Chain IDs must be unique within a query; repeated: {duplicates}"
+            )
+        return self
 
     @model_validator(mode="after")
     def validate_pocket_constraint(self) -> "Query":
