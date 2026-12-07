@@ -1,5 +1,54 @@
 # Weekly CI Summary
 
+## Week of 2026-12-01 – 2026-12-07
+
+**Scope:** 7 primary nightly runs (`17 3 * * *`) + 7 secondary nightly runs (`17 4 * * *`, all expected-skip) across 7 nights, all under the current three-job scope (`test-pixi-cuda-brev (openfold3-cuda12)`, `test-pixi-cuda-brev (openfold3-cuda13)`, `test-pixi-amd (openfold3-rocm7)`). Three off-schedule `workflow_dispatch` runs this week, all on 12-03, all triggered by `jandom` on branch `jandom/2026-08/ci/run-full-coverage-with-gpu-tests`: 11:23 UTC ([47095417566](https://github.com/aqlaboratory/openfold-3/actions/runs/47095417566), `failure`), 13:21 UTC ([47114787975](https://github.com/aqlaboratory/openfold-3/actions/runs/47114787975), `failure`), 15:02 UTC ([47133651983](https://github.com/aqlaboratory/openfold-3/actions/runs/47133651983), `success`) — not counted in the daily coverage lines below. These predate this week's daily scans and were not classified job-by-job in `test-failures.md`; noted here for completeness only.
+
+### Days with coverage < full in-scope job count
+
+3 of 7 days — 12-01, 12-06, 12-07; the other four (12-02, 12-03, 12-04, 12-05) were fully clean for the three tracked jobs.
+
+| Date | Primary (03:2x UTC cron) | Secondary (04:2x UTC cron) |
+|---|---|---|
+| 2026-12-01 | 0/3 | SKIP (expected) |
+| 2026-12-02 | 3/3 | SKIP (expected) |
+| 2026-12-03 | 3/3 | SKIP (expected) |
+| 2026-12-04 | 3/3 | SKIP (expected) |
+| 2026-12-05 | 3/3 | SKIP (expected) |
+| 2026-12-06 | 2/3 | SKIP (expected) |
+| 2026-12-07 | 2/3 | SKIP (expected) |
+
+### Count per failure/non-pass class
+
+| Class | Count | Where |
+|---|---|---|
+| `code` | 3 | 12-01 primary ([46569011022](https://github.com/aqlaboratory/openfold-3/actions/runs/46569011022)): all three tracked jobs (`test-pixi-cuda-brev` cuda12/cuda13, `test-pixi-amd` rocm7) independently failed the identical pytest case `test_inference_writes_outputs[msa-no_templates-ubiquitin]` on a `requests.exceptions.ConnectionError`/`ReadTimeoutError` against `api.colabfold.com` after 6 retries each — an external ColabFold MSA-server timeout, not an OF3 regression, but still classifies `code` per this log's rule that a pytest `FAILED` line naming a test with a library-level exception qualifies regardless of whether the trigger is an external API. Brev provisioning itself succeeded cleanly that night. |
+| `unclassified` | 2 | 12-06 primary ([47602881548](https://github.com/aqlaboratory/openfold-3/actions/runs/47602881548)) and 12-07 primary ([47742169828](https://github.com/aqlaboratory/openfold-3/actions/runs/47742169828)): `test-pixi-cuda-brev (openfold3-cuda12)` failed at `start-brev-runner` both nights with the same new signature — Brev created the instance and reported it ready (`runner-b4iycu1c` on 12-06, `runner-gmkkez6t` on 12-07), but the instance never registered as a GitHub Actions runner within the action's ~20-minute wait window. Neither night matches `aws-capacity` (no `InsufficientInstanceCapacity`) or `gpu-unavailable` (no CUDA-device-busy message), so both stay `unclassified` rather than moving to `aws-outage-failures.md`. |
+
+**Most frequent class: `code` (3 of 5 non-passes this week), all from a single clustered incident on 12-01 where all three tracked jobs hit the same external `api.colabfold.com` timeout the same night.** The `unclassified` Brev-runner-registration-timeout signature (2 of 5) is the more concerning pattern going into next week, since it has now repeated on consecutive nights (12-06, 12-07) on the same job, unlike the one-night `code` cluster. No `aws-capacity`, `gpu-unavailable`, `runner-offline`, `msa-hang`, `parameter-cache`, or `build-push` occurrences this week.
+
+### Consecutive non-pass streak per job (as of 2026-12-07)
+
+| Job | Current streak | Detail |
+|---|---|---|
+| `test-pixi-cuda-brev (openfold3-cuda12)` | **2 — currently failing** | Failed 12-01 (`code`, ColabFold timeout), clean 12-02 through 12-05, then failed 12-06 and 12-07 on the new Brev-runner-registration-timeout signature (`unclassified`) — 2 consecutive non-pass nights and counting. |
+| `test-pixi-cuda-brev (openfold3-cuda13)` | **0 — currently passing** | Failed 12-01 (same `code`/ColabFold timeout, independent of cuda12's), then clean every night since — 6 consecutive clean nights (12-02 through 12-07). |
+| `test-pixi-amd (openfold3-rocm7)` | **0 — currently passing** | Failed 12-01 (same `code`/ColabFold timeout), then clean every night since — 6 consecutive clean nights (12-02 through 12-07). |
+
+**Headline: a much quieter week than 11-24–11-30 — only 3 of 7 nights non-clean, versus 5 of 7 the prior week — but a new, still-open Brev issue emerged in its final two nights.** The week opened with a single fully-dark night (12-01: 0/3, all three legs hitting the same external ColabFold MSA-server timeout simultaneously — an external-service flake, not a regression, confirmed by the clean recovery the very next night on the same unchanged commit). Four clean nights followed (12-02 through 12-05). Then, starting 12-06, `test-pixi-cuda-brev (openfold3-cuda12)` began failing on a signature not seen anywhere earlier in this log: Brev provisions the instance successfully and marks it ready, but the instance never shows up to GitHub as a registered self-hosted runner, so the job times out waiting. This has now repeated on a second consecutive night (12-07) with a different instance ID each time, ruling out a single bad instance. **Flagged for a human:** the Brev/OMSF-Brev account owner should check the `runner-gmkkez6t` and `runner-b4iycu1c` instances' own boot/runner-agent logs (not visible through the GitHub Actions API) to find why the runner-registration step isn't completing — and separately confirm both instances were actually torn down, since `stop-brev-runner`'s `brev delete` call returned `Bad Request` on both nights and may be leaving them running and billing.
+
+### Brev vs. AWS retirement — already closed out
+
+No new action needed this week; unchanged from prior weeks' summaries (see 10-28 weekly summary for the original retirement decision).
+
+### Data-source notes
+
+- Built from `daily-status.md` entries for 2026-12-01 through 2026-12-07; today's entries (run #438/#439, 12-07) were fetched live for this scan.
+- This session's `gh auth status` reported the `GH_TOKEN` as invalid ("The token in GH_TOKEN is invalid."), and `gh` itself refused to authenticate; all GitHub API access this week was done directly via `curl` against `api.github.com` with `Authorization: Bearer $GH_TOKEN`, which worked without issue (same underlying token, just not accepted by the `gh` CLI's own login check in this environment).
+- The three 12-03 `workflow_dispatch` runs noted above were not individually fetched job-by-job for this summary; their job logs were not reviewed, so no failure class is assigned to them here.
+
+---
+
 ## Week of 2026-11-24 – 2026-11-30
 
 **Scope:** 7 primary nightly runs (`17 3 * * *`) + 7 secondary nightly runs (`17 4 * * *`, all expected-skip) across 7 nights, all under the current three-job scope (`test-pixi-cuda-brev (openfold3-cuda12)`, `test-pixi-cuda-brev (openfold3-cuda13)`, `test-pixi-amd (openfold3-rocm7)`) — unchanged since PR #493 retired the AWS `test-pixi-cuda` jobs on 10-28. One off-schedule `workflow_dispatch` run this week: 11-27 at 15:24 UTC ([46024657547](https://github.com/aqlaboratory/openfold-3/actions/runs/46024657547), triggered by `jandom`, main still at `24a7871`) — not counted in the daily coverage lines below, noted for context only in `test-failures.md`.

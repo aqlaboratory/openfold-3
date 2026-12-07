@@ -2282,3 +2282,28 @@ First non-passing night since 12-01 (four consecutive clean nights, 12-02 throug
 | test-pixi-amd | **SKIPPED** | — | same guard |
 
 Expected skip on the secondary slot (intended for other repos, not `aqlaboratory/openfold-3`) — same pattern as every prior night in this log. Does not affect the day's coverage line above (based on the primary slot, run #436, per this log's established convention).
+
+---
+
+## 2026-12-07
+
+### Run #438 — primary nightly (schedule `17 3 * * *`, main @ `2a40e80` (unchanged since run #434/#435/#436/#437, 12-05/12-06), [47742169828](https://github.com/aqlaboratory/openfold-3/actions/runs/47742169828))
+
+| Job | State | Duration | Notes |
+|-----|-------|----------|-------|
+| test-pixi-cuda-brev (openfold3-cuda12) | **FAILED** | 35m27s (`start-brev-runner`) | `start-brev-runner` / "Create Brev runner" timed out waiting for the GH Actions runner to register: Brev instance `runner-gmkkez6t` created at 03:24:55 and reported `Instance is ready!` at 03:39:55, but `Runner runner-gmkkez6t not found. Waiting...` repeated every ~15s for ~20m until `RuntimeError: Timeout reached: Runner runner-gmkkez6t not found` at 03:59:56. `test-openfold-docker-pixi` never started, **SKIPPED** as a consequence. `stop-brev-runner` cleanup also failed (`brev delete runner-gmkkez6t` → `Bad Request`). Does not match any of this log's defined signatures (`aws-capacity`, `gpu-unavailable`, `runner-offline`, `msa-hang`, `parameter-cache`, `build-push`, `code`) — identical unclassified signature to run #436 (12-06), different instance ID; see `test-failures.md` for detail. |
+| test-pixi-cuda-brev (openfold3-cuda13) | **PASSED** | 30m26s | `test-openfold-docker-pixi` 03:31:04–04:01:30. |
+| test-pixi-amd (openfold3-rocm7) | **PASSED** | 42m47s | `test-openfold-docker-pixi-amd` 03:24:31–04:07:18. |
+
+**2026-12-07: 2/3 passed · 0 skipped · 0 queued · 1 need attention**
+
+Second consecutive night with the Brev-runner-registration-timeout signature first seen on 12-06 (run #436) — Brev creates the instance and reports it ready, but the instance never registers as a GitHub Actions runner within the action's `gh_timeout: 1200`s wait window. Same failure mode, different instance ID (`runner-gmkkez6t` vs. `runner-b4iycu1c`). Main unchanged at `2a40e80` for the third consecutive night (12-05 through 12-07), ruling out a code-side cause. The cuda13 Brev leg and the AMD `rocm7` leg were both unaffected, passing clean. Recorded `unclassified` in `test-failures.md` — this signature does not match `aws-capacity` (no `InsufficientInstanceCapacity`) or `gpu-unavailable` (no CUDA-device-busy message), so it stays out of `aws-outage-failures.md`. Two consecutive nights of the identical signature on the same job (cuda12) is now a pattern, not a one-off — flagging for a human to check whether the Brev/OMSF-Brev instance's runner-registration startup script or networking path has regressed. Note: a fourth job in this run, `test-pixi-amd (openfold3-rocm10)` (not one of this log's three tracked jobs), passed 04:07:20–05:00:15 — not counted in the coverage line above per this log's established scope.
+
+### Run #439 — secondary nightly (schedule `17 4 * * *`, main @ `2a40e80` (unchanged), [47748950568](https://github.com/aqlaboratory/openfold-3/actions/runs/47748950568))
+
+| Job | State | Duration | Notes |
+|-----|-------|----------|-------|
+| test-pixi-cuda-brev | **SKIPPED** | — | `if:` guard: `github.event_name != 'schedule' \|\| (vars.RUN_NIGHTLY == 'true' && github.event.schedule == vars.NIGHTLY_CRON)` evaluated false on this slot (`17 4 * * *`) — job-level skip before matrix expansion |
+| test-pixi-amd | **SKIPPED** | — | same guard |
+
+Expected skip on the secondary slot (intended for other repos, not `aqlaboratory/openfold-3`) — same pattern as every prior night in this log. Does not affect the day's coverage line above (based on the primary slot, run #438, per this log's established convention).
