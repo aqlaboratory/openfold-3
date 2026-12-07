@@ -42,9 +42,10 @@ logger = logging.getLogger(__name__)
 
 # Representatives per worker task
 _CHUNKSIZE = 8
-# Worker tasks submitted but not yet written, per worker: one running and one waiting
-# for the writer, so workers stay busy without the backlog growing
-_BUFFERED_CHUNKS_PER_WORKER = 2
+# Worker tasks submitted but not yet written, per worker. Results are written in order,
+# so this must cover a large alignment holding up the writer while the other workers go
+# on; it still bounds the backlog
+_BUFFERED_CHUNKS_PER_WORKER = 16
 
 
 def _keys(alignment_root: Path) -> list[str]:
