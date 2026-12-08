@@ -17,7 +17,6 @@ example configs that set them."""
 
 import copy
 import dataclasses
-import datetime
 import sqlite3
 import warnings
 from pathlib import Path
@@ -190,6 +189,4 @@ class TestExampleConfigs:
             warnings.simplefilter("error", FutureWarning)
             config = InferenceExperimentConfig.model_validate(data)
 
-        assert config.dataset_config_kwargs.template.max_release_date == (
-            datetime.date(2021, 9, 30)
-        )
+        assert config.dataset_config_kwargs.template.max_release_date is None
