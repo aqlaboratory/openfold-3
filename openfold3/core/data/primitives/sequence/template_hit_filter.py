@@ -504,7 +504,15 @@ class TemplateHitFilter:
         settings = self.settings
         try:
             pairs = query_to_hit_mapping(row.aligned, e.hit, md.sequence_bytes)
-        except TemplateMappingError:
+        except TemplateMappingError as err:
+            # A systematic realignment failure would otherwise show only as
+            # missing templates
+            logger.debug(
+                "Template hit row %s of %s cannot be mapped: %s",
+                row.name,
+                _alignment_label(state.source),
+                err,
+            )
             return RejectReason.MAPPING_ERROR
         n_resolved = int(md.resolved[pairs[:, 1]].sum())
         # An empty map has no resolved residue
