@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import warnings
 from typing import Annotated, Any, NamedTuple
 
 from pydantic import (
@@ -112,14 +113,17 @@ class Chain(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def reject_removed_fields(cls, data: Any) -> Any:
-        """Reject fields of older query formats, whatever their value."""
+    def drop_deprecated_fields(cls, data: Any) -> Any:
+        """Drop fields of older query formats so saved query sets still load."""
         if isinstance(data, dict) and "template_entry_chain_ids" in data:
-            raise ValueError(
-                f"Chain {data.get('chain_ids')}: 'template_entry_chain_ids' was "
-                "removed: the templates of a chain are selected from its "
-                "'template_alignment_file_path'. Delete the field (null included); to "
-                "use specific templates, give their structures in 'template_cif_paths'"
+            data = {k: v for k, v in data.items() if k != "template_entry_chain_ids"}
+            # No chain id in the message, so it is shown once rather than per chain
+            warnings.warn(
+                "'template_entry_chain_ids' is ignored and will be removed: templates "
+                "are selected from 'template_alignment_file_path'; give specific "
+                "templates with 'template_cif_paths' and 'template_cif_chain_ids'.",
+                FutureWarning,
+                stacklevel=2,
             )
         return data
 

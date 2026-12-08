@@ -205,7 +205,7 @@ dataset_paths:
     target_structure_file_format: npz
     dataset_cache_file: /shared/openfold3/monomer_distillation_sets_v2/long_monomers/long_monomer_lmdb_2025_12_09_13mss_regen_with_templates
     reference_molecule_directory: /shared/openfold3/monomer_distillation_sets_v2/shared/reference_mols
-    template_alignment_directory: /shared/openfold3/monomer_distillation_sets_v2/long_monomers/alignments  # <rep_id>/hmm_output.sto.zst
+    template_alignment_directory: /shared/openfold3/monomer_distillation_sets_v2/long_monomers/raw  # <rep_id>/hmm_output.sto.zst
     template_metadata_path: /shared/openfold3/template_data/template_metadata.<snapshot_date>.sqlite  # one index for all datasets
     template_structure_array_directory: /shared/openfold3/template_data/template_structure_arrays  # build_template_metadata.py
     template_structures_directory: null
@@ -221,7 +221,7 @@ dataset_paths:
     target_structure_file_format: npz
     dataset_cache_file: /shared/openfold3/monomer_distillation_sets_v2/short_monomers/short_monomer_cache_2025_11_25_with_templates.json
     reference_molecule_directory: /shared/openfold3/monomer_distillation_sets_v2/shared/reference_mols
-    template_alignment_directory: /shared/openfold3/monomer_distillation_sets_v2/short_monomers/alignments  # <rep_id>/hmm_output.sto.zst
+    template_alignment_directory: /shared/openfold3/monomer_distillation_sets_v2/short_monomers/raw  # <rep_id>/hmm_output.sto.zst
     template_metadata_path: /shared/openfold3/template_data/template_metadata.<snapshot_date>.sqlite  # one index for all datasets
     template_structure_array_directory: /shared/openfold3/template_data/template_structure_arrays  # build_template_metadata.py
     template_structures_directory: null
