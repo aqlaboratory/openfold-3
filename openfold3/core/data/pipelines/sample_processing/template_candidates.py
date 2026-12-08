@@ -125,13 +125,21 @@ class CandidateResult:
 _NO_CANDIDATES = CandidateResult((), None)
 
 
-def query_bounds_ok(chain_atoms: AtomArray[Any], query_length: int) -> bool:
-    """Whether every residue number of a query chain's atoms lies in
-    ``1..query_length``."""
+def query_matches(
+    chain_atoms: AtomArray[Any], query_sequence: str, letters: OneLetterTable
+) -> bool:
+    """Whether every residue of a query chain's atoms lies in ``1..len(query)`` and
+    its one-letter code equals the query's letter there (``X`` on either side
+    matches)."""
     if len(chain_atoms) == 0:
         return True
-    res_id = chain_atoms.res_id[struc.get_residue_starts(chain_atoms)]
-    return bool(res_id.min() >= 1 and res_id.max() <= query_length)
+    starts: np.ndarray = struc.get_residue_starts(chain_atoms)
+    res_id = chain_atoms.res_id[starts]
+    if res_id.min() < 1 or res_id.max() > len(query_sequence):
+        return False
+    query = np.array(list(query_sequence))[res_id - 1]
+    chain = np.array([letters.get(name, "X") for name in chain_atoms.res_name[starts]])
+    return bool(np.all((query == chain) | (query == "X") | (chain == "X")))
 
 
 # ---------------------------------------------------------------------------
