@@ -136,18 +136,29 @@ def _make_runner(output_dir: Path) -> InferenceExperimentRunner:
         pytest.skip("Example inference inputs are not available")
 
     runner_args = config_utils.load_yaml(DEFAULT_RUNNER_YAML)
-    experiment_settings = runner_args.setdefault("experiment_settings", {})
-    experiment_settings["seeds"] = [SEED]
-    # The precision is process global and tests must leave it at torch's default
-    experiment_settings["fp32_matmul_precision"] = "highest"
-    runner_args.setdefault("data_module_args", {})["num_workers"] = 0
+    config_utils.deep_update(
+        runner_args,
+        {
+            "model_update": {
+                "custom": {
+                    "architecture": {
+                        "shared": {"diffusion": {"no_full_rollout_samples": 1}}
+                    }
+                }
+            },
+            "experiment_settings": {
+                "seeds": [SEED],
+                "fp32_matmul_precision": "highest",
+                "output_dir": output_dir,
+                "use_msa_server": False,
+                "use_templates": False,
+            },
+            "data_module_args": {"num_workers": 0},
+        },
+    )
 
     inference_runner = InferenceExperimentRunner(
-        InferenceExperimentConfig(**runner_args),
-        num_diffusion_samples=1,
-        output_dir=output_dir,
-        use_msa_server=False,
-        use_templates=False,
+        InferenceExperimentConfig.model_validate(runner_args)
     )
     # Keep everything resident: offloading would change which device the
     # aggregation runs on and confound what this test is measuring.

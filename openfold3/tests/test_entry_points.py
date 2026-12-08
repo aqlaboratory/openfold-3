@@ -21,13 +21,17 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import ml_collections as mlc
 import pytest
+import yaml
 from click.testing import CliRunner
+from pydantic import ValidationError
 from pytorch_lightning.callbacks import ModelCheckpoint
 from pytorch_lightning.loggers import WandbLogger
 
@@ -59,7 +63,6 @@ from openfold3.entry_points.validator import (
     TrainingExperimentConfig,
     TrainingExperimentSettings,
     WandbConfig,
-    generate_seeds,
 )
 from openfold3.projects.of3_all_atom.config.inference_query_format import (
     InferenceQuerySet,
@@ -292,32 +295,6 @@ class TestModelUpdate:
 
         with pytest.raises(KeyError, match="config is locked"):
             project_entry.get_model_config_with_update(model_update)
-
-    def test_model_update_with_diffusion_samples(self, tmp_path, dummy_ckpt_file):
-        """Test application of model update and num_diffusion_samples cli argument."""
-        test_yaml_str = textwrap.dedent("""\
-            model_update:
-              custom:
-                architecture:
-                  shared:
-                    num_recycles: 1
-        """)
-        test_yaml_file = tmp_path / "runner.yml"
-        test_yaml_file.write_text(test_yaml_str)
-        expt_config = InferenceExperimentConfig(
-            inference_ckpt_path=dummy_ckpt_file,
-            **config_utils.load_yaml(test_yaml_file),
-        )
-        expt_runner = InferenceExperimentRunner(expt_config)
-        expected_num_diffusion_samples = 17
-        expt_runner.set_num_diffusion_samples(expected_num_diffusion_samples)
-        model_config = expt_runner.model_config
-        assert (
-            model_config.architecture.shared.diffusion.no_full_rollout_samples
-            == expected_num_diffusion_samples
-        )
-        # Verify settings from model_update section are also applied
-        assert model_config.architecture.shared.num_recycles == 1
 
     def test_low_mem_model_config_preset(self, tmp_path, dummy_ckpt_file):
         test_dummy_file = tmp_path / "test.json"
@@ -866,30 +843,64 @@ _FLAG_RESOLUTION_CASES = [
 ]
 
 
+@pytest.fixture
+def invoke_predict(tmp_path, monkeypatch, minimal_query_json):
+    """Run `run_openfold predict` with the runner mocked.
+
+    Returns the click result and the mocked runner class.
+    """
+    # predict also loads $OPENFOLD_CACHE/runner.yml
+    monkeypatch.setenv("OPENFOLD_CACHE", str(tmp_path / "cache"))
+
+    def invoke(runner_args: dict[str, Any] | None, args: Sequence[str]):
+        cli_args = ["predict", "--query-json", str(minimal_query_json), *args]
+        if runner_args is not None:
+            runner_yaml_path = tmp_path / "runner.yml"
+            runner_yaml_path.write_text(yaml.safe_dump(runner_args))
+            cli_args += ["--runner-yaml", str(runner_yaml_path)]
+        with patch(
+            "openfold3.entry_points.experiment_runner.InferenceExperimentRunner"
+        ) as mock_runner_class:
+            result = CliRunner().invoke(run_openfold.cli, cli_args)
+        return result, mock_runner_class
+
+    return invoke
+
+
+@pytest.fixture
+def resolve_predict_config(invoke_predict, dummy_ckpt_file):
+    """Run `run_openfold predict` with the runner mocked and return the resolved config.
+
+    Going through the CLI checks the click defaults as well as the merge.
+    """
+
+    def resolve(
+        runner_args: dict[str, Any] | None = None, args: Sequence[str] = ()
+    ) -> InferenceExperimentConfig:
+        result, mock_runner_class = invoke_predict(
+            runner_args, ["--inference-ckpt-path", str(dummy_ckpt_file), *args]
+        )
+        assert result.exit_code == 0, f"{result.output}\n{result.exception!r}"
+        return mock_runner_class.call_args.args[0]
+
+    return resolve
+
+
 class TestInferenceCommandLineSettings:
     @pytest.mark.parametrize("setting", ["use_templates", "use_msa_server"])
     @pytest.mark.parametrize("case", _FLAG_RESOLUTION_CASES)
-    def test_cli_and_yaml_resolution(self, setting, case, tmp_path, dummy_ckpt_file):
+    def test_cli_and_yaml_resolution(self, setting, case, resolve_predict_config):
         """CLI arg (when provided) overrides yaml; otherwise yaml/config default wins."""
-        runner_args = {}
+        runner_args = None
         if case.yaml is not None:
-            test_yaml_file = tmp_path / "runner.yml"
-            test_yaml_file.write_text(
-                textwrap.dedent(f"""\
-                    experiment_settings:
-                        {setting}: {str(case.yaml).lower()}
-                    """)
-            )
-            runner_args = config_utils.load_yaml(test_yaml_file)
+            runner_args = {"experiment_settings": {setting: case.yaml}}
+        args = []
+        if case.cli is not None:
+            args = [f"--{setting}", str(case.cli)]
 
-        expt_config = InferenceExperimentConfig(
-            inference_ckpt_path=dummy_ckpt_file, **runner_args
-        )
+        expt_config = resolve_predict_config(runner_args, args)
 
-        cli_kwargs = {} if case.cli is None else {setting: case.cli}
-        expt_runner = InferenceExperimentRunner(expt_config, **cli_kwargs)
-
-        assert getattr(expt_runner, setting) is case.expected
+        assert getattr(expt_config.experiment_settings, setting) is case.expected
 
     # The CLI arg wins when provided; otherwise the yaml value; otherwise the
     # predict default ("high").
@@ -916,98 +927,156 @@ class TestInferenceCommandLineSettings:
         ],
     )
     def test_use_tf32_and_yaml_precision_resolution(
-        self,
-        yaml_value,
-        use_tf32,
-        expected,
-        tmp_path,
-        monkeypatch,
-        minimal_query_json,
-        dummy_ckpt_file,
+        self, yaml_value, use_tf32, expected, resolve_predict_config
     ):
-        """``--use_tf32`` (when given) overrides the yaml precision.
-
-        Unlike the flags above, ``--use_tf32`` is merged into the runner args in
-        ``run_openfold.predict``, so this goes through the CLI.
-        """
-        # predict also loads $OPENFOLD_CACHE/runner.yml
-        monkeypatch.setenv("OPENFOLD_CACHE", str(tmp_path / "cache"))
-        args = [
-            "predict",
-            "--query-json",
-            str(minimal_query_json),
-            "--inference-ckpt-path",
-            str(dummy_ckpt_file),
-            "--output-dir",
-            str(tmp_path / "output"),
-        ]
+        """``--use_tf32`` (when given) overrides the yaml precision."""
+        runner_args = None
         if yaml_value is not None:
-            runner_yaml = tmp_path / "runner.yml"
-            runner_yaml.write_text(
-                textwrap.dedent(f"""\
-                    experiment_settings:
-                        fp32_matmul_precision: {yaml_value}
-                    """)
-            )
-            args += ["--runner-yaml", str(runner_yaml)]
-        if use_tf32 is not None:
-            args += ["--use_tf32", use_tf32]
+            runner_args = {"experiment_settings": {"fp32_matmul_precision": yaml_value}}
+        args = [] if use_tf32 is None else ["--use_tf32", use_tf32]
 
-        with patch(
-            "openfold3.entry_points.experiment_runner.InferenceExperimentRunner"
-        ) as mock_runner_class:
-            result = CliRunner().invoke(run_openfold.cli, args)
+        expt_config = resolve_predict_config(runner_args, args)
 
-        assert result.exit_code == 0, result.output
-        expt_config = mock_runner_class.call_args.args[0]
         assert expt_config.experiment_settings.fp32_matmul_precision == expected
 
-    def test_seeding_from_num_seeds(self, dummy_ckpt_file):
-        expt_config = InferenceExperimentConfig(inference_ckpt_path=dummy_ckpt_file)
-        num_seeds = 7
-        expt_runner = InferenceExperimentRunner(expt_config, num_model_seeds=num_seeds)
-        assert len(expt_runner.seeds) == num_seeds
-        msa_settings = expt_config.msa_computation_settings
-        assert msa_settings.saved_output_directory == (
-            expt_runner.output_dir / "msas" / msa_settings.run_directory_name
+    @pytest.mark.parametrize(
+        "yaml_seeds",
+        [
+            pytest.param(None, id="unset"),
+            pytest.param({"seeds": [7, 8]}, id="list"),
+            pytest.param({"seeds": 7, "num_seeds": 2}, id="int"),
+        ],
+    )
+    def test_num_model_seeds_replaces_yaml_seeds(
+        self, yaml_seeds, resolve_predict_config
+    ):
+        runner_args = None
+        if yaml_seeds is not None:
+            runner_args = {"experiment_settings": yaml_seeds}
+
+        expt_config = resolve_predict_config(runner_args, ["--num_model_seeds", "3"])
+
+        # Generated from the start seed 42
+        expected_seeds = [2746317213, 1181241943, 958682846]
+        assert expt_config.experiment_settings.seeds == expected_seeds
+        # Without an explicit data_seed, it follows the first model seed
+        assert expt_config.data_module_args.data_seed == expected_seeds[0]
+
+    def test_num_model_seeds_keeps_explicit_data_seed(self, resolve_predict_config):
+        expt_config = resolve_predict_config(
+            {"data_module_args": {"data_seed": 42}}, ["--num_model_seeds", "3"]
         )
 
-    def test_num_seeds_default_start_seed_is_unchanged(self, dummy_ckpt_file):
-        """Without a configured seed, generated seeds still start from 42."""
-        expt_config = InferenceExperimentConfig(inference_ckpt_path=dummy_ckpt_file)
-        expt_runner = InferenceExperimentRunner(expt_config, num_model_seeds=3)
-        assert expt_runner.seeds == generate_seeds(42, 3)
+        assert expt_config.data_module_args.data_seed == 42
 
-    def test_num_seeds_starts_from_configured_seed(self, dummy_ckpt_file):
-        """A seed set in experiment_settings is the start of the generated seeds."""
-        expt_config = InferenceExperimentConfig(
-            inference_ckpt_path=dummy_ckpt_file,
-            experiment_settings={"seeds": [7]},
+    def test_num_diffusion_samples_merges_with_yaml_model_update(
+        self, resolve_predict_config
+    ):
+        runner_args = {
+            "model_update": {
+                "custom": {"architecture": {"shared": {"num_recycles": 1}}}
+            }
+        }
+
+        expt_config = resolve_predict_config(
+            runner_args, ["--num_diffusion_samples", "17"]
         )
-        expt_runner = InferenceExperimentRunner(expt_config, num_model_seeds=3)
-        assert expt_runner.seeds == generate_seeds(7, 3)
 
-    def test_output_override_controls_default_intermediate_paths(
+        assert expt_config.model_update.presets == ["predict"]
+        shared = expt_config.model_update.custom["architecture"]["shared"]
+        assert shared == {
+            "num_recycles": 1,
+            "diffusion": {"no_full_rollout_samples": 17},
+        }
+
+    def test_output_dir_overrides_yaml(self, tmp_path, resolve_predict_config):
+        expt_config = resolve_predict_config(
+            {"experiment_settings": {"output_dir": str(tmp_path / "from_yaml")}},
+            ["--output-dir", str(tmp_path / "from_cli")],
+        )
+
+        assert expt_config.experiment_settings.output_dir == tmp_path / "from_cli"
+
+    def test_ckpt_path_from_yaml(self, dummy_ckpt_file, invoke_predict):
+        """With no checkpoint option, the runner yaml's path is used."""
+        result, mock_runner_class = invoke_predict(
+            {"inference_ckpt_path": str(dummy_ckpt_file)}, []
+        )
+
+        assert result.exit_code == 0, f"{result.output}\n{result.exception!r}"
+        expt_config = mock_runner_class.call_args.args[0]
+        assert expt_config.inference_ckpt_path == dummy_ckpt_file
+
+    def test_ckpt_name_replaces_yaml_path(self, dummy_ckpt_file, invoke_predict):
+        """`--inference-ckpt-name` overrides runner yaml's path."""
+        result, _ = invoke_predict(
+            {"inference_ckpt_path": str(dummy_ckpt_file)},
+            ["--inference-ckpt-name", "not-a-checkpoint"],
+        )
+
+        assert result.exit_code != 0
+        assert "not found in checkpoint registry" in str(result.exception)
+
+    def test_ckpt_path_replaces_yaml_name(self, dummy_ckpt_file, invoke_predict):
+        result, mock_runner_class = invoke_predict(
+            {"inference_ckpt_name": "not-a-checkpoint"},
+            ["--inference-ckpt-path", str(dummy_ckpt_file)],
+        )
+
+        assert result.exit_code == 0, f"{result.output}\n{result.exception!r}"
+        expt_config = mock_runner_class.call_args.args[0]
+        assert expt_config.inference_ckpt_path == dummy_ckpt_file
+        assert expt_config.inference_ckpt_name is None
+
+    def test_ckpt_path_and_name_options_exclusive(
+        self, dummy_ckpt_file, invoke_predict
+    ):
+        result, _ = invoke_predict(
+            None,
+            [
+                "--inference-ckpt-path",
+                str(dummy_ckpt_file),
+                "--inference-ckpt-name",
+                "not-a-checkpoint",
+            ],
+        )
+
+        assert result.exit_code != 0
+        assert "not both" in str(result.exception)
+
+    def test_default_runner_yaml_path_not_taken_from_yaml(
+        self, tmp_path, resolve_predict_config
+    ):
+        """user_default_runner_yaml_path records the default runner yaml that
+        was actually loaded. A value specified in the input runner yaml is not
+        used and shouldn't be recorded in the config dump."""
+        expt_config = resolve_predict_config(
+            {"user_default_runner_yaml_path": str(tmp_path / "runner.yml")}
+        )
+
+        assert expt_config.user_default_runner_yaml_path is None
+
+    def test_runner_places_intermediates_under_output_dir(
         self, tmp_path, dummy_ckpt_file
     ):
-        original_output = tmp_path / "original"
-        overridden_output = tmp_path / "overridden"
+        """The runner points the MSA and template outputs at `output_dir`."""
+        output_dir = tmp_path / "output"
         expt_config = InferenceExperimentConfig(
             inference_ckpt_path=dummy_ckpt_file,
             experiment_settings={
-                "output_dir": original_output,
+                "output_dir": output_dir,
                 "use_templates": True,
             },
         )
 
-        InferenceExperimentRunner(
-            expt_config,
-            output_dir=overridden_output,
-        )
+        # The runner's constructor sets these paths in expt_config
+        InferenceExperimentRunner(expt_config)
 
         msa_settings = expt_config.msa_computation_settings
-        intermediate_root = overridden_output / "openfold3_intermediates"
-        assert expt_config.experiment_settings.output_dir == overridden_output
+        intermediate_root = output_dir / "openfold3_intermediates"
+        assert msa_settings.saved_output_directory == (
+            output_dir / "msas" / msa_settings.run_directory_name
+        )
         assert msa_settings.workspace_directory.parent == (
             intermediate_root / "colabfold_msas"
         )
@@ -1018,14 +1087,11 @@ class TestInferenceCommandLineSettings:
         assert not intermediate_root.exists()
 
     def test_runner_preserves_explicit_template_output(self, tmp_path, dummy_ckpt_file):
-        original_output = tmp_path / "original"
-        explicit_template_output = (
-            original_output / "openfold3_intermediates" / "template_data"
-        )
+        explicit_template_output = tmp_path / "template_data"
         expt_config = InferenceExperimentConfig(
             inference_ckpt_path=dummy_ckpt_file,
             experiment_settings={
-                "output_dir": original_output,
+                "output_dir": tmp_path / "output",
                 "use_templates": True,
             },
             template_preprocessor_settings={
@@ -1033,10 +1099,7 @@ class TestInferenceCommandLineSettings:
             },
         )
 
-        runner = InferenceExperimentRunner(
-            expt_config,
-            output_dir=tmp_path / "overridden",
-        )
+        runner = InferenceExperimentRunner(expt_config)
 
         template_settings = expt_config.template_preprocessor_settings
         assert template_settings.output_directory == explicit_template_output
@@ -1217,6 +1280,36 @@ class TestInferenceCommandLineSettings:
         )
         assert expt_config.experiment_settings.seeds == [17, 101]
 
+    def test_num_seeds_generates_from_starting_seed(self, dummy_ckpt_file):
+        expt_config = InferenceExperimentConfig(
+            inference_ckpt_path=dummy_ckpt_file,
+            experiment_settings={"seeds": 7, "num_seeds": 3},
+        )
+        # Note that random.randint isn't actually guaranteed stable, so a new
+        # Python version could break this, but that would also be a problem for
+        # reproducibility in general, so we want to check it.
+        expected_seeds = [647892279, 2795742288, 2301595691]
+        assert expt_config.experiment_settings.seeds == expected_seeds
+
+    @pytest.mark.parametrize(
+        ("experiment_settings", "error"),
+        [
+            pytest.param(
+                {"seeds": [7, 8], "num_seeds": 3}, "num_seeds", id="list_and_num_seeds"
+            ),
+            pytest.param({"num_seeds": 3}, "num_seeds", id="num_seeds_only"),
+            pytest.param({"seeds": 7}, "num_seeds isn't set", id="int_only"),
+        ],
+    )
+    def test_inconsistent_seed_settings_rejected(
+        self, experiment_settings, error, dummy_ckpt_file
+    ):
+        with pytest.raises(ValidationError, match=error):
+            InferenceExperimentConfig(
+                inference_ckpt_path=dummy_ckpt_file,
+                experiment_settings=experiment_settings,
+            )
+
     @pytest.mark.parametrize(
         "data_seed, model_seed, expected_data_seed", [(114, 42, 114), (None, 123, 123)]
     )
@@ -1252,12 +1345,56 @@ class TestInferenceCommandLineSettings:
         assert expt_config.data_module_args.data_seed == expected_data_seed
 
 
+class TestTrainingCommandLineSettings:
+    @staticmethod
+    def _resolve_train_config(tmp_path, args):
+        """Run `run_openfold train` with the runner mocked and return its config."""
+        runner_args = {
+            "experiment_settings": {"output_dir": str(tmp_path / "output")},
+            "dataset_paths": {},
+            "dataset_configs": {},
+        }
+        runner_yaml = tmp_path / "runner.yml"
+        runner_yaml.write_text(yaml.safe_dump(runner_args))
+        with patch(
+            "openfold3.entry_points.experiment_runner.TrainingExperimentRunner"
+        ) as mock_runner_class:
+            result = CliRunner().invoke(
+                run_openfold.cli,
+                ["train", "--runner-yaml", str(runner_yaml), *args],
+            )
+        assert result.exit_code == 0, f"{result.output}\n{result.exception!r}"
+        return mock_runner_class.call_args.args[0]
+
+    def test_seed_sets_unset_data_seed(self, tmp_path):
+        expt_config = self._resolve_train_config(tmp_path, ["--seed", "5"])
+        assert expt_config.experiment_settings.seed == 5
+        assert expt_config.data_module_args.data_seed == 5
+
+    def test_all_overrides(self, tmp_path):
+        expt_config = self._resolve_train_config(
+            tmp_path, ["--seed", "5", "--data_seed", "6", "--use_tf32", "true"]
+        )
+        assert expt_config.experiment_settings.seed == 5
+        assert expt_config.data_module_args.data_seed == 6
+        assert expt_config.experiment_settings.fp32_matmul_precision == "high"
+
+
 class TestInferenceCheckpointLoading:
     def test_inference_ckpt_path_respects_user_defined(self, dummy_ckpt_file):
         expt_config = InferenceExperimentConfig.model_validate(
             {"inference_ckpt_path": dummy_ckpt_file}
         )
         assert expt_config.inference_ckpt_path == dummy_ckpt_file
+
+    def test_inference_ckpt_path_and_name_exclusive(self, dummy_ckpt_file):
+        with pytest.raises(ValidationError, match="not both"):
+            InferenceExperimentConfig.model_validate(
+                {
+                    "inference_ckpt_path": dummy_ckpt_file,
+                    "inference_ckpt_name": DEFAULT_CHECKPOINT_NAME,
+                }
+            )
 
     def test_inference_ckpt_path_finds_default_ckpt_with_cache_name(self, tmp_path):
         expected_ckpt_path = (
@@ -1413,13 +1550,21 @@ class TestRemoveQuerySetDuplicates:
 
         experiment_config = InferenceExperimentConfig.model_validate(
             {
-                "experiment_settings": {"seeds": [42, 43]},
+                "experiment_settings": {
+                    "seeds": [42, 43],
+                    "output_dir": dummy_output_path,
+                },
                 "inference_ckpt_path": dummy_ckpt_file,
+                "model_update": {
+                    "custom": {
+                        "architecture": {
+                            "shared": {"diffusion": {"no_full_rollout_samples": 2}}
+                        }
+                    }
+                },
             }
         )
-        expt_runner = InferenceExperimentRunner(
-            experiment_config, num_diffusion_samples=2, output_dir=dummy_output_path
-        )
+        expt_runner = InferenceExperimentRunner(experiment_config)
 
         deduplicated_set = expt_runner.remove_completed_queries_from_query_set(
             input_query_set

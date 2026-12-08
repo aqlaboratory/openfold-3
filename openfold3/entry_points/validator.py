@@ -361,29 +361,42 @@ class InferenceExperimentSettings(ExperimentSettings):
 
     mode: ValidModeType = "predict"
     fp32_matmul_precision: ValidFp32MatmulPrecisionType = "high"
-    seeds: int | list[int] = [42]
-    num_seeds: int | None = None
+    seeds: list[int] = [42]
     use_msa_server: bool = True
     use_templates: bool = True
     skip_existing: bool = False
 
-    @model_validator(mode="after")
-    def generate_seeds(self):
-        """Creates a list of seeds if a list of seeds is not provided."""
-        if isinstance(self.seeds, list):
-            pass
-        elif isinstance(self.seeds, int):
-            if self.num_seeds is None:
-                raise ValueError(
-                    "Attempted to generate seeds using starting"
-                    f" seed {self.seeds} but num_seeds was not provided."
-                    "Please either provide `num_seeds` or a list of seeds."
-                )
-            self.seeds = generate_seeds(self.seeds, self.num_seeds)
-        elif self.seeds is None:
-            raise ValueError("seeds must be provided (either int or list[int])")
+    @model_validator(mode="before")
+    @classmethod
+    def generate_seeds(cls, data: Any) -> Any:
+        """Expand `seeds: <int>` with `num_seeds: N` into N generated seeds.
 
-        return self
+        The seeds are given either as a starting seed plus `num_seeds`, or as a
+        list without `num_seeds`. Only the resulting list is kept.
+        """
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        num_seeds = data.pop("num_seeds", None)
+        seeds = data.get("seeds")
+
+        if num_seeds is None:
+            # Pydantic would already catch this, but we want to give a more
+            # helpful error message.
+            if isinstance(seeds, int):
+                raise ValueError(
+                    f"seeds is a single starting seed ({seeds}) but num_seeds isn't"
+                    " set. Set num_seeds to generate seeds from it, or give a list"
+                    " of seeds."
+                )
+            return data
+        if not isinstance(seeds, int):
+            raise ValueError(
+                f"num_seeds ({num_seeds}) needs seeds to be a single starting seed,"
+                f" got {seeds!r}"
+            )
+        data["seeds"] = generate_seeds(seeds, num_seeds)
+        return data
 
 
 class ExperimentConfig(BaseModel):
@@ -539,6 +552,24 @@ class InferenceExperimentConfig(ExperimentConfig):
             cache_path = os.environ.get("OPENFOLD_CACHE") or DEFAULT_CACHE_PATH
             Path(cache_path).mkdir(parents=True, exist_ok=True)
             data["cache_path"] = cache_path
+        return data
+
+    @model_validator(mode="before")
+    @classmethod
+    def check_single_ckpt_selection(cls, data: Any) -> Any:
+        """Reject giving both a checkpoint path and a checkpoint name.
+
+        This checks the input: when only a name (or neither) is given,
+        `validate_ckpt_settings` and `_try_default_ckpt_path` fill in both.
+        """
+        if (
+            isinstance(data, dict)
+            and data.get("inference_ckpt_path") is not None
+            and data.get("inference_ckpt_name") is not None
+        ):
+            raise ValueError(
+                "Set either inference_ckpt_path or inference_ckpt_name, not both."
+            )
         return data
 
     @model_validator(mode="after")
