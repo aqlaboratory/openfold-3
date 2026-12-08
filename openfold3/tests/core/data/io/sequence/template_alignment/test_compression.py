@@ -36,7 +36,7 @@ from openfold3.tests.utils.template_helpers import (
 )
 
 # compression.zstd is in the standard library from Python 3.14
-pytest.importorskip("compression.zstd")
+zstd = pytest.importorskip("compression.zstd")
 
 NAMES = ["hmm_output.sto.zst", "hmm_output.a3m.zst"]
 
@@ -81,3 +81,18 @@ def test_zstd_unavailable(tmp_path, name):
     path = _write_zst(tmp_path / name)
     with patch.object(compression, "zstd_available", lambda: False):
         assert _read_error(path) == AlignmentErrorReason.ZSTD_UNAVAILABLE
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_streamed_zst_round_trip(tmp_path, name):
+    path = _write_zst(tmp_path / name)
+    plain = tmp_path / name.removesuffix(".zst")
+    plain.write_bytes(zstd.decompress(path.read_bytes()))
+    # Streamed compression leaves the content size out of the frame header,
+    # like some real monomer files
+    compressor = zstd.ZstdCompressor()
+    path.write_bytes(compressor.compress(plain.read_bytes()) + compressor.flush())
+    assert zstd.get_frame_info(path.read_bytes()).decompressed_size is None
+    with _open(path) as reader, _open(plain) as ref:
+        assert reader.query == ref.query
+        assert read_all_rows(reader) == read_all_rows(ref)
