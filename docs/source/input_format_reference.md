@@ -130,7 +130,7 @@ MSA usage toggles (`use_msas`, `use_main_msas`, `use_paired_msas`) are set at th
     - If using the ColabFold MSA server, this field is automatically populated and will **override any user-provided path**.
 
   - `template_entry_chain_ids`
-    - Removed: the templates of a chain are selected from its template alignment. A query that still has this field, with any value (`null` included), is an error; to use specific templates, give their structures in `template_cif_paths`.
+    - Deprecated: ignored with a warning and will be removed. The templates of a chain are selected from its template alignment; to use specific templates, give their structures in `template_cif_paths`.
 
   - `template_cif_paths` *(list[str], optional, default = null)*
     - List of paths to CIF files, including gzip-compressed `.cif.gz` files, to use as templates for this chain. Compressed files are read directly and do not need to be decompressed first.
