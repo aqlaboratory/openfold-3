@@ -13,8 +13,8 @@
 # limitations under the License.
 
 """Tests for the template candidate helpers: release-date cutoffs, the template
-sampler and its random generators, the alignment locator, the query bounds and the
-resource checks."""
+sampler and its random generators, the alignment locator, the query check, read errors
+and the resource checks."""
 
 from datetime import date, timedelta
 from types import SimpleNamespace
@@ -30,14 +30,19 @@ from openfold3.core.data.io.sequence.template_alignment.sqlite_chunks import (
 from openfold3.core.data.io.structure.template_metadata import (
     TemplateMetadataVersionError,
 )
+from openfold3.core.data.pipelines.sample_processing.template import (
+    process_template_structures_of3,
+)
 from openfold3.core.data.pipelines.sample_processing.template_candidates import (
+    ChainTemplateInput,
     TemplateAlignmentLocator,
     check_template_resources,
     compute_release_date_cutoff,
     draw_rngs,
-    query_bounds_ok,
+    query_matches,
     sample_template_candidates,
 )
+from openfold3.core.data.resources.residues import MoleculeType
 from openfold3.tests.utils.template_helpers import (
     make_metadata,
     make_template_candidate,
@@ -142,11 +147,44 @@ def _chain(res_ids):
     return atoms
 
 
-def test_query_bounds():
-    assert query_bounds_ok(_chain([1, 1, 2, 10]), 10)
-    assert not query_bounds_ok(_chain([2, 11]), 10)
-    assert not query_bounds_ok(_chain([0, 3]), 10)
-    assert query_bounds_ok(_chain([]), 10)
+def test_query_matches():
+    letters = {"ALA": "A", "MSE": "M"}
+    assert query_matches(_chain([1, 1, 2, 10]), "A" * 10, letters)
+    assert not query_matches(_chain([2, 11]), "A" * 10, letters)
+    assert not query_matches(_chain([0, 3]), "A" * 10, letters)
+    assert query_matches(_chain([]), "A" * 10, letters)
+    # A different letter fails; X on either side and modified residues match
+    assert not query_matches(_chain([1, 2]), "AK", letters)
+    chain = _chain([1, 2, 3])
+    chain.res_name[:] = ["MSE", "UNK", "ALA"]
+    assert query_matches(chain, "MKX", letters)
+
+
+def test_read_error_fails_sample():
+    """Possibly transient read errors fail the sample instead of dropping the
+    chain's templates."""
+
+    def get_candidate_result(*args):
+        raise OSError("EIO")
+
+    provider = SimpleNamespace(
+        letters={}, metadata=None, get_candidate_result=get_candidate_result
+    )
+    atoms = _chain([1, 2, 3, 4, 5])
+    atoms.set_annotation("molecule_type_id", np.full(5, MoleculeType.PROTEIN))
+    atoms.set_annotation("token_id", np.arange(5))
+    with pytest.raises(OSError):
+        process_template_structures_of3(
+            atoms,
+            4,
+            False,
+            1,
+            {"A": ChainTemplateInput("rep1")},
+            provider,
+            None,
+            20,
+            None,
+        )
 
 
 # ---------------------------------------------------------------------------

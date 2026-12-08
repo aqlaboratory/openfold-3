@@ -15,6 +15,7 @@
 """Sample processing pipelines for templates."""
 
 import logging
+import sqlite3
 from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
@@ -30,7 +31,7 @@ from openfold3.core.data.pipelines.sample_processing.template_candidates import 
     TemplateCandidateProvider,
     TemplateChainCache,
     draw_rngs,
-    query_bounds_ok,
+    query_matches,
     sample_template_candidates,
 )
 from openfold3.core.data.primitives.quality_control.logging_utils import (
@@ -68,7 +69,8 @@ def process_template_structures_of3(
 
     Candidates are selected once per distinct input and drawn once per entity, so
     copies of an entity share the draw and slot order; each copy aligns the draw to
-    its own residues. A failing chain gets no templates and is logged.
+    its own residues. A failing chain gets no templates and is logged; read errors
+    (OSError, sqlite3.Error) raise.
     """
     if candidate_provider is None or not chain_inputs:
         return TemplateSliceCollection(template_slices={})
@@ -119,12 +121,12 @@ def process_template_structures_of3(
                 )
             sampled = drawn[draw_key]
 
-            # The chain's residues must lie within its alignment's query
-            if result.query_sequence is not None and not query_bounds_ok(
-                atom_array_query_chain, len(result.query_sequence)
+            # The chain's residues must match its alignment's query
+            if result.query_sequence is not None and not query_matches(
+                atom_array_query_chain, result.query_sequence, letters
             ):
                 logger.warning(
-                    "Chain %s of %s has residues outside 1..L of template alignment "
+                    "Chain %s of %s does not match the query of template alignment "
                     "%s; it gets no templates",
                     chain_id,
                     sample_id,
@@ -143,6 +145,8 @@ def process_template_structures_of3(
                 metadata=metadata,
                 letters=letters,
             )
+        except (OSError, sqlite3.Error):
+            raise  # possibly transient: fail the sample, as MSA read errors do
         except Exception:
             logger.exception(
                 "Template processing failed for chain %s of %s", chain_id, sample_id
