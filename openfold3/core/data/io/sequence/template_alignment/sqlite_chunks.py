@@ -69,6 +69,7 @@ from openfold3.core.data.io.sequence.template_alignment.base import (
 from openfold3.core.data.io.sequence.template_alignment.compression import (
     compress_record,
     decompress_record,
+    zstd_available,
 )
 from openfold3.core.data.io.sequence.template_alignment.sto_stride import (
     StoStrideReader,
@@ -306,6 +307,7 @@ def check_alignment_store(path: Path) -> None:
         FileNotFoundError: if the file does not exist.
         AlignmentStoreVersionError: if it has no meta row, another format, or was
             built with another format or reader version.
+        AlignmentReadError: ``ZSTD_UNAVAILABLE`` without ``compression.zstd``.
     """
     path = Path(path)
     db = ReadOnlySQLite(path)
@@ -329,6 +331,14 @@ def check_alignment_store(path: Path) -> None:
             path,
             f"was built with format/reader version {versions[0]}/{versions[1]}, "
             f"this code needs {STORE_FORMAT_VERSION}/{READER_VERSION}",
+        )
+    # The meta row is uncompressed, but every entry is zstd: without this check
+    # each read would fail and every chain would get no templates
+    if not zstd_available():
+        raise AlignmentReadError(
+            AlignmentErrorReason.ZSTD_UNAVAILABLE,
+            f"{path}: reading the template alignment store requires "
+            "Python >= 3.14 (compression.zstd)",
         )
 
 
