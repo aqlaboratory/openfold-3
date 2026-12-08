@@ -22,12 +22,10 @@ accelerator and downloaded model weights; the test modules gate on that with
 import logging
 import os
 import statistics
-import textwrap
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypeVar
-from unittest.mock import patch
+from typing import Any, TypeVar
 
 import pytest
 
@@ -209,17 +207,6 @@ def measure_samples(
     return [measure(Structure.from_cif(cif)) for cif in sample_cifs]
 
 
-# The precision is process global and tests must leave it at torch's default
-inference_test_yaml_str = textwrap.dedent("""\
-    experiment_settings:
-      fp32_matmul_precision: highest
-    model_update:
-      presets:
-        - predict
-        - low_mem
-    """)
-
-
 def run_inference(
     query_set,
     output_dir: Path,
@@ -228,37 +215,42 @@ def run_inference(
     use_templates: bool,
     num_diffusion_samples: int = 1,
     template_output_dir: Path | None = None,
-    extra_yaml: str = "",
+    extra_runner_args: dict[str, Any] | None = None,
 ) -> Path:
     """Run one inference job into ``output_dir`` and return it.
 
     Skips (``pytest.skip``) if no model checkpoint is available (escalated to a hard
     failure when ``OPENFOLD_SETUP_SCRIPT=1``). ``template_output_dir`` preserves
-    template files for tests that inspect or reuse them. ``extra_yaml`` is appended to
-    the runner config verbatim, for settings with no dedicated parameter here (e.g.
-    ``dataset_config_kwargs.pocket_sampling``) — the caller supplies well-formed YAML.
+    template files for tests that inspect or reuse them. ``extra_runner_args`` is
+    merged into the runner config, for settings with no dedicated parameter here.
     """
-    runner_yaml = output_dir / "runner_config.yaml"
-    yaml_str = inference_test_yaml_str
+    runner_args: dict[str, Any] = {
+        "experiment_settings": {
+            # The precision is process global and tests must leave it at
+            # torch's default
+            "fp32_matmul_precision": "highest",
+            "output_dir": output_dir,
+            "use_msa_server": use_msa_server,
+            "use_templates": use_templates,
+        },
+        "model_update": {
+            "presets": ["predict", "low_mem"],
+            "custom": {
+                "architecture": {
+                    "shared": {
+                        "diffusion": {"no_full_rollout_samples": num_diffusion_samples}
+                    }
+                }
+            },
+        },
+    }
     if template_output_dir is not None:
-        yaml_str += textwrap.dedent(f"""\
-            template_preprocessor_settings:
-              output_directory: {template_output_dir}
-            """)
-    yaml_str += extra_yaml
-    runner_yaml.write_text(yaml_str)
-
-    with patch("builtins.input", return_value="no"):
-        experiment_config = InferenceExperimentConfig(
-            **config_utils.load_yaml(runner_yaml)
-        )
-    runner = InferenceExperimentRunner(
-        experiment_config,
-        num_diffusion_samples=num_diffusion_samples,
-        output_dir=output_dir,
-        use_msa_server=use_msa_server,
-        use_templates=use_templates,
-    )
+        runner_args["template_preprocessor_settings"] = {
+            "output_directory": template_output_dir
+        }
+    config_utils.deep_update(runner_args, extra_runner_args or {})
+    experiment_config = InferenceExperimentConfig.model_validate(runner_args)
+    runner = InferenceExperimentRunner(experiment_config)
     try:
         runner.setup()
     except ValueError as e:
