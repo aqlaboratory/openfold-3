@@ -5,7 +5,7 @@ from biotite.structure import BondList
 from openfold3.core.data.pipelines.featurization.structure import (
     featurize_structure_of3,
 )
-from openfold3.core.data.resources.residues import MoleculeType
+from openfold3.core.data.resources.residues import RESTYPE_INDEX_3, MoleculeType
 from openfold3.core.utils.relpos import relpos_complex
 
 BASE_EXPECTED_KEYS = [
@@ -141,3 +141,29 @@ def test_featurized_output_feeds_relpos(_make_atom_array, is_cyclic):
     relpos_feats = relpos_complex(batch, max_relative_idx=32, max_relative_chain=2)
 
     assert relpos_feats.shape[:3] == (1, n_tokens, n_tokens)
+
+
+@pytest.mark.parametrize(
+    "molecule_type, res_name, expected_res_name",
+    [
+        pytest.param(MoleculeType.RNA, "PSU", "N", id="rna_pseudouridine"),
+        pytest.param(MoleculeType.DNA, "5CM", "DN", id="dna_5_methylcytidine"),
+        pytest.param(MoleculeType.PROTEIN, "SEP", "UNK", id="protein_phosphoserine"),
+    ],
+)
+def test_modified_residue_restype_matches_molecule_type(
+    _make_atom_array, molecule_type, res_name, expected_res_name
+):
+    """A modified residue gets the unknown restype of its own chain type."""
+    atom_array = _make_atom_array(
+        1,
+        entity_id=1,
+        molecule_type_id=molecule_type,
+        is_atomized=[False],
+        bonds=BondList(1),
+    )
+    atom_array.res_name[:] = res_name
+    features = featurize_structure_of3(
+        atom_array, 1, is_gt=False, add_perm_features=False
+    )
+    assert features["restype"][0].argmax().item() == RESTYPE_INDEX_3[expected_res_name]
