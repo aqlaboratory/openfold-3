@@ -127,10 +127,34 @@ class TemplateSettings(BaseModel):
     min_n_tokens_per_chain: int = 5
 
 
+# The settings classes below with different defaults are subclasses rather than
+# instances of the base class with different values, so that a partial section
+# in a config (e.g. `template: {n_templates: 2}`) keeps them: pydantic builds a
+# partial section from the field type's defaults.
+
+
+class InferenceMSASettings(MSASettings):
+    """MSA settings for inference, also used for validation."""
+
+    subsample_main: bool = False
+
+
+class InferenceTemplateSettings(TemplateSettings):
+    """Template settings for inference, also used for validation."""
+
+    take_top_k: bool = True
+
+
 class CropWeights(BaseModel):
     contiguous: float = 0.2
     spatial: float = 0.4
     spatial_interface: float = 0.4
+
+
+class MonomerCropWeights(CropWeights):
+    contiguous: float = 0.25
+    spatial: float = 0.75
+    spatial_interface: float = 0.0
 
 
 class TokenCropSettings(BaseModel):
@@ -139,6 +163,14 @@ class TokenCropSettings(BaseModel):
     enabled: bool = True
     token_budget: int = 384
     crop_weights: CropWeights = CropWeights()
+
+
+class MonomerTokenCropSettings(TokenCropSettings):
+    crop_weights: MonomerCropWeights = MonomerCropWeights()
+
+
+class DisabledTokenCropSettings(TokenCropSettings):
+    enabled: bool = False
 
 
 class ChainCropSettings(BaseModel):
@@ -150,11 +182,29 @@ class ChainCropSettings(BaseModel):
     ligand_inclusion_distance: float = 5.0
 
 
+class EnabledChainCropSettings(ChainCropSettings):
+    enabled: bool = True
+
+
 class CropSettings(BaseModel):
     """Settings for crop featurization."""
 
     token_crop: TokenCropSettings = TokenCropSettings()
     chain_crop: ChainCropSettings = ChainCropSettings()
+
+
+class ChainCroppedCropSettings(CropSettings):
+    """Crop settings with chain-wise pre-cropping enabled."""
+
+    chain_crop: EnabledChainCropSettings = EnabledChainCropSettings()
+
+
+class MonomerCropSettings(CropSettings):
+    token_crop: MonomerTokenCropSettings = MonomerTokenCropSettings()
+
+
+class ValidationCropSettings(CropSettings):
+    token_crop: DisabledTokenCropSettings = DisabledTokenCropSettings()
 
 
 class LossWeights(BaseModel):
@@ -166,6 +216,15 @@ class LossWeights(BaseModel):
     plddt: float = 1e-4
     pae: float = 1e-4
     pde: float = 1e-4
+
+
+class DistillationLossWeights(LossWeights):
+    """Loss weights for distillation sets, which have no confidence losses."""
+
+    experimentally_resolved: float = 0.0
+    plddt: float = 0.0
+    pae: float = 0.0
+    pde: float = 0.0
 
 
 class LossConfig(BaseModel):
@@ -180,6 +239,10 @@ class LossConfig(BaseModel):
         "pae",
     ]
     loss_weights: LossWeights = LossWeights()
+
+
+class DistillationLossConfig(LossConfig):
+    loss_weights: DistillationLossWeights = DistillationLossWeights()
 
 
 class SampleWeights(BaseModel):

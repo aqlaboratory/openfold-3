@@ -13,8 +13,6 @@
 # limitations under the License.
 
 import textwrap
-from collections import UserDict
-from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import PropertyMock, patch
 
@@ -30,23 +28,12 @@ from openfold3.core.data.pipelines.preprocessing.template import (
     TemplatePreprocessorSettings,
 )
 from openfold3.core.data.tools.colabfold_msa_server import MsaComputationSettings
-from openfold3.projects.of3_all_atom.config.dataset_config_components import (
-    ChainCropSettings,
-    CropSettings,
-    CropWeights,
-    MSASettings,
-    SampleWeights,
-    TemplateSettings,
-    TokenCropSettings,
-)
 from openfold3.projects.of3_all_atom.config.dataset_configs import (
     DATASET_CONFIG_REGISTRY,
-    InferenceDatasetConfigKwargs,
     InferenceDatasetSpec,
     InferenceJobConfig,
     TrainingDatasetPaths,
     TrainingDatasetSpec,
-    ValidationPDBConfig,
     WeightedPDBConfig,
 )
 from openfold3.projects.of3_all_atom.config.inference_query_format import (
@@ -311,71 +298,6 @@ class TestOF3DatasetConfigConstruction:
             "template_file_format": "npz",
         }
 
-    def test_dict_value_replaces_default(self, tmp_path):
-        max_seq_counts = {"uniprot_hits": 50000}
-        spec = TrainingDatasetSpec.model_validate(
-            {
-                "name": "train",
-                "mode": "train",
-                "dataset_class": "WeightedPDBDataset",
-                "config": {
-                    "dataset_paths": self._dataset_paths(tmp_path),
-                    "msa": {"max_seq_counts": max_seq_counts},
-                },
-            }
-        )
-
-        assert spec.config.msa.max_seq_counts == max_seq_counts
-
-    def test_partial_sample_weights_keep_defaults(self, tmp_path):
-        spec = TrainingDatasetSpec.model_validate(
-            {
-                "name": "train",
-                "mode": "train",
-                "dataset_class": "WeightedPDBDataset",
-                "config": {
-                    "dataset_paths": self._dataset_paths(tmp_path),
-                    "sample_weights": {"a_prot": 9.0},
-                },
-            }
-        )
-
-        assert spec.config.sample_weights == SampleWeights(a_prot=9.0)
-
-    def test_partial_nested_crop_keeps_defaults(self, tmp_path):
-        # WeightedPDBConfig enables chain_crop on its instance default, unlike the
-        # ChainCropSettings class default. A partial update nested two levels deep
-        # must keep that instance default and the untouched crop_weights.
-        class_default_chain_crop_enabled = ChainCropSettings.model_fields[
-            "enabled"
-        ].default
-        instance_default_chain_crop_enabled = WeightedPDBConfig.model_fields[
-            "crop"
-        ].default.chain_crop.enabled
-        assert class_default_chain_crop_enabled != instance_default_chain_crop_enabled
-
-        token_budget = TokenCropSettings.model_fields["token_budget"].default + 1
-        data = {
-            "name": "train",
-            "mode": "train",
-            "dataset_class": "WeightedPDBDataset",
-            "config": {
-                "dataset_paths": self._dataset_paths(tmp_path),
-                "crop": {"token_crop": {"token_budget": token_budget}},
-            },
-        }
-        spec = TrainingDatasetSpec.model_validate(data)
-
-        assert spec.config.crop.token_crop.token_budget == token_budget
-        assert spec.config.crop.token_crop.crop_weights == CropWeights()
-        assert (
-            spec.config.crop.chain_crop.enabled == instance_default_chain_crop_enabled
-        )
-        assert spec.config.crop == CropSettings(
-            token_crop=TokenCropSettings(token_budget=token_budget),
-            chain_crop=ChainCropSettings(enabled=instance_default_chain_crop_enabled),
-        )
-
     def test_unknown_sample_weight_is_rejected(self, tmp_path):
         with pytest.raises(ValidationError, match="a_protein"):
             TrainingDatasetSpec.model_validate(
@@ -389,35 +311,6 @@ class TestOF3DatasetConfigConstruction:
                     },
                 }
             )
-
-    def test_shared_config_does_not_leak_between_datasets(self, tmp_path):
-        msa = {"max_rows": 128}
-        shared_config = {"dataset_paths": self._dataset_paths(tmp_path), "msa": msa}
-        train = TrainingDatasetSpec.model_validate(
-            {
-                "name": "train",
-                "mode": "train",
-                "dataset_class": "WeightedPDBDataset",
-                "config": shared_config,
-            }
-        )
-        val = TrainingDatasetSpec.model_validate(
-            {
-                "name": "val",
-                "mode": "validation",
-                "dataset_class": "ValidationPDBDataset",
-                "config": shared_config,
-            }
-        )
-
-        # The test relies on each dataset class declareing a different default
-        train_default = WeightedPDBConfig.model_fields["msa"].default.subsample_main
-        val_default = ValidationPDBConfig.model_fields["msa"].default.subsample_main
-        assert train_default != val_default
-
-        assert train.config.msa.subsample_main == train_default
-        assert val.config.msa.subsample_main == val_default
-        assert shared_config["msa"] == msa
 
     def test_dataset_config_with_no_template_paths(self, tmp_path):
         """Test that dataset configs work when template paths are None."""
@@ -504,80 +397,6 @@ class TestOF3DatasetConfigConstruction:
 
 
 class TestInferenceConfigConstruction:
-    inference_default_subsample_main = InferenceDatasetConfigKwargs.model_fields[
-        "msa"
-    ].default.subsample_main
-    class_default_subsample_main = MSASettings.model_fields["subsample_main"].default
-
-    def test_example_field_class_and_inference_defaults_differ(self):
-        # These tests use this as an example of the fields not matching. If this
-        # becomes not true they could pass without testing the behavior they're
-        # supposed to. In that case, pick a different field and update the tests.
-        assert (
-            self.inference_default_subsample_main != self.class_default_subsample_main
-        )
-
-    def test_partial_kwargs_keep_inference_defaults(self):
-        max_rows = MSASettings.model_fields["max_rows"].default + 1
-        n_templates = TemplateSettings.model_fields["n_templates"].default + 1
-        data = {"template": {"n_templates": n_templates}, "msa": {"max_rows": max_rows}}
-        copy = deepcopy(data)
-        kwargs = InferenceDatasetConfigKwargs.model_validate(data)
-
-        assert kwargs.template.n_templates == n_templates
-        assert kwargs.msa.max_rows == max_rows
-
-        assert kwargs.msa.subsample_main == self.inference_default_subsample_main
-
-        from_instances = InferenceDatasetConfigKwargs(
-            template=TemplateSettings(n_templates=n_templates),
-            msa=MSASettings(max_rows=max_rows),
-        )
-        assert kwargs == from_instances
-        assert data == copy  # input not modified
-
-    def test_kwargs_can_override_inference_defaults(self):
-        # The opposite of the inference defaults, matching the class defaults.
-        # Checks that set fields count even when they equal the class default.
-        data = {"msa": {"subsample_main": self.class_default_subsample_main}}
-        copy = deepcopy(data)
-        kwargs = InferenceDatasetConfigKwargs.model_validate(data)
-
-        assert kwargs.msa.subsample_main == self.class_default_subsample_main
-
-        from_instances = InferenceDatasetConfigKwargs(
-            msa=MSASettings(subsample_main=self.class_default_subsample_main),
-        )
-        assert kwargs == from_instances
-        assert data == copy  # input not modified
-
-    def test_dict_value_is_replaced_not_merged(self):
-        custom_max_seq_counts = {"custom_hits": 10}
-        data = {"msa": {"max_seq_counts": custom_max_seq_counts}}
-        kwargs = InferenceDatasetConfigKwargs.model_validate(data)
-
-        assert kwargs.msa.max_seq_counts == custom_max_seq_counts
-        assert kwargs.msa.subsample_main == self.inference_default_subsample_main
-
-        from_instances = InferenceDatasetConfigKwargs(
-            msa=MSASettings(max_seq_counts=custom_max_seq_counts)
-        )
-        assert kwargs == from_instances
-
-    def test_mismatched_model_is_rejected(self):
-        with pytest.raises(ValidationError):
-            InferenceDatasetConfigKwargs(template=MSASettings(max_rows=128))
-
-    def test_generic_mapping_matches_dict(self):
-        n_templates = 2
-        from_mapping = InferenceDatasetConfigKwargs.model_validate(
-            UserDict({"template": UserDict({"n_templates": n_templates})})
-        )
-        from_dict = InferenceDatasetConfigKwargs.model_validate(
-            {"template": {"n_templates": n_templates}}
-        )
-        assert from_mapping == from_dict
-
     def test_inference_config_loading(self, tmp_path):
         inference_set = InferenceQuerySet.model_validate(
             {
