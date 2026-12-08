@@ -2307,3 +2307,28 @@ Second consecutive night with the Brev-runner-registration-timeout signature fir
 | test-pixi-amd | **SKIPPED** | — | same guard |
 
 Expected skip on the secondary slot (intended for other repos, not `aqlaboratory/openfold-3`) — same pattern as every prior night in this log. Does not affect the day's coverage line above (based on the primary slot, run #438, per this log's established convention).
+
+---
+
+## 2026-12-08
+
+### Run #440 — primary nightly (schedule `17 3 * * *`, main @ `2a40e80` (unchanged since run #434/#435/#436/#437/#438/#439, 12-05 through 12-07), [47978193416](https://github.com/aqlaboratory/openfold-3/actions/runs/47978193416))
+
+| Job | State | Duration | Notes |
+|-----|-------|----------|-------|
+| test-pixi-cuda-brev (openfold3-cuda12) | **FAILED** | 35m46s (`start-brev-runner`) | `start-brev-runner` / "Create Brev runner" timed out waiting for the GH Actions runner to register: Brev instance `runner-vzm24ox7` created at 03:22:14 and reported `Instance is ready!` at 03:37:15, but `Runner runner-vzm24ox7 not found. Waiting...` repeated every ~15s until `RuntimeError: Timeout reached: Runner runner-vzm24ox7 not found` at 03:57:29. `test-openfold-docker-pixi` never started, **SKIPPED** as a consequence. Same unclassified signature as runs #436 (12-06) and #438 (12-07). |
+| test-pixi-cuda-brev (openfold3-cuda13) | **FAILED** | 35m40s (`start-brev-runner`) | Identical signature, same run: instance `runner-wbfvwnvc` created at 03:22:09, ready at 03:37:09, then `RuntimeError: Timeout reached: Runner runner-wbfvwnvc not found` at 03:57:23. `test-openfold-docker-pixi` **SKIPPED** as a consequence. **First night this signature has hit both Brev legs simultaneously** — on 12-06 and 12-07 only cuda12 was affected. |
+| test-pixi-amd (openfold3-rocm7) | **PASSED** | 45m04s | `test-openfold-docker-pixi-amd` 03:21:45–04:06:49. |
+
+**2026-12-08: 1/3 passed · 0 skipped · 0 queued · 2 need attention**
+
+Third consecutive night of the Brev-runner-registration-timeout signature first seen 12-06 (run #436), and the first night it has taken out *both* Brev legs rather than just cuda12 — main unchanged at `2a40e80` for the fourth consecutive night (12-05 through 12-08), ruling out a code-side cause. Both failures classify `unclassified` per this log's rule (no `InsufficientInstanceCapacity`, no CUDA-busy message, not a `QUEUED`-with-no-runner case, and the test job never started so `msa-hang`/`parameter-cache`/`build-push`/`code` don't apply either). AMD `rocm7` leg unaffected, passing clean. See `test-failures.md` for full detail. Not recorded in `aws-outage-failures.md` — this signature does not match that file's `aws-capacity`/`gpu-unavailable`/`runner-offline` scope.
+
+### Run #441 — secondary nightly (schedule `17 4 * * *`, main @ `2a40e80` (unchanged), [47985897718](https://github.com/aqlaboratory/openfold-3/actions/runs/47985897718))
+
+| Job | State | Duration | Notes |
+|-----|-------|----------|-------|
+| test-pixi-cuda-brev | **SKIPPED** | — | `if:` guard: `github.event_name != 'schedule' \|\| (vars.RUN_NIGHTLY == 'true' && github.event.schedule == vars.NIGHTLY_CRON)` evaluated false on this slot (`17 4 * * *`) — job-level skip before matrix expansion |
+| test-pixi-amd | **SKIPPED** | — | same guard |
+
+Expected skip on the secondary slot (intended for other repos, not `aqlaboratory/openfold-3`) — same pattern as every prior night in this log. Does not affect the day's coverage line above (based on the primary slot, run #440, per this log's established convention).
