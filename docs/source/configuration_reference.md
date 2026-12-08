@@ -229,7 +229,7 @@ The release date cutoff of a query is the earlier of `max_release_date` and the 
 | `ValidationPDBDataset` | `true` | `max_release_date: 2021-09-30` |
 | `ProteinMonomerDataset` | `false` | `max_release_date: 2018-04-30` |
 | `RNAMonomerDataset` | – | no templates |
-| Inference (`dataset_config_kwargs.template`) | `true` | `max_release_date: 2021-09-30`; set it to `null` to turn the date filter off |
+| Inference (`dataset_config_kwargs.template`) | `true` | none; set `max_release_date` (e.g. `2021-09-30`) for benchmarking |
 
 At inference `min_release_date_diff_days` must stay unset, and `template.cache.template_chain_cache_max_bytes` defaults to `536870912` (512 MiB per dataloader worker).
 
@@ -376,7 +376,7 @@ Templates are selected from the raw template alignments when the inputs are prep
 | `min_f_resolved` | removed; `template.filter.min_resolved_fraction` (default `0.1`; it measures the aligned template residues, where the removed option measured whole-chain backbone resolution) |
 | `max_templates` | removed; `template.max_hits` (default `20`) |
 | `min_release_date_diff` | removed; `template.min_release_date_diff_days` (training datasets only) |
-| `max_release_date` | removed; `template.max_release_date`, at inference `dataset_config_kwargs.template.max_release_date` (default `2021-09-30`; `null` turns the date filter off) |
+| `max_release_date` | removed; `template.max_release_date`, at inference `dataset_config_kwargs.template.max_release_date` (default: no cutoff) |
 | `mode`, `max_sequences_parse`, `create_precache`, `precache_directory`, `cache_directory`, `template_alignment_directory`, `alignment_representatives_fasta`, `create_logs`, `log_directory` | removed, no replacement |
 
 The template alignment preprocessing scripts (`preprocess_template_alignments_new_of3.py` and the precache script) were removed with them.

@@ -151,7 +151,7 @@ Note that when fetching alignments from the Colabfold server, `template_alignmen
 
 ### 2.2. Template Selection (Alignment-Based Mode)
 
-The templates of a chain are selected from its alignment, in file order: rows that are not usable templates (too short, not resolved, released after the date cutoff, ...) are skipped, and the first `n_templates` (4) usable hits are used. The selection rules and their settings are described under {ref}`Template Settings <full-ref-template-settings>`. By default, inference uses only templates released on or before 2021-09-30; set `dataset_config_kwargs.template.max_release_date` in the `runner.yml` to change the date, or to `null` to turn the date filter off.
+The templates of a chain are selected from its alignment, in file order: rows that are not usable templates (too short, not resolved, released after the date cutoff, ...) are skipped, and the first `n_templates` (4) usable hits are used. The selection rules and their settings are described under {ref}`Template Settings <full-ref-template-settings>`. By default, inference applies no template date cutoff; for benchmarking, set `dataset_config_kwargs.template.max_release_date` (e.g. `2021-09-30`) in the `runner.yml`.
 
 The `template_entry_chain_ids` field is deprecated: the template pipeline no longer writes it, and a query that still has it gets a warning and the field is ignored; it will be removed. To use specific templates, give their structures directly (Section 2.3) or pass an alignment that contains only them.
 
