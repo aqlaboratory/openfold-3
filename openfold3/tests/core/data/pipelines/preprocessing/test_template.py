@@ -91,9 +91,11 @@ def test_chain_more_than_4_unnamed_cifs_valid(tmp_path):
     assert len(_chain(template_cif_paths=[cif] * 6).template_cif_paths) == 6
 
 
-def test_chain_removed_template_entry_chain_ids_is_an_error():
-    with pytest.raises(ValueError, match="'template_entry_chain_ids' was removed"):
-        _chain(template_entry_chain_ids=None)
+@pytest.mark.parametrize("value", [None, ["1abc_A"]])
+def test_chain_template_entry_chain_ids_ignored_with_warning(value):
+    with pytest.warns(FutureWarning, match="'template_entry_chain_ids' is ignored"):
+        chain = _chain(template_entry_chain_ids=value)
+    assert "template_entry_chain_ids" not in chain.model_dump()
 
 
 # ---------------------------------------------------------------------------

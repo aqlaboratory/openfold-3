@@ -221,7 +221,7 @@ python scripts/data_preprocessing/convert_template_alignments.py \
 
 Output: **pdb_template_alignments.sqlite\***
 
-The monomer distillation sets need no store: their datasets read `<alignment_representative_id>/hmm_output.sto.zst` (or `hmm_output.sto`) from the alignment directory directly. Training does not read ColabFold `.m8` hit tables; compute template alignments with hmmsearch/hmmalign instead.
+The monomer distillation sets need no store: their datasets read `<alignment_representative_id>/hmm_output.sto.zst` (or `hmm_output.sto`) from the alignment directory directly. For the monomer distillation sets on S3 this is the `raw/` directory (`raw/<mgy_id>/hmm_output.sto` or `.sto.zst`); `use_roda_monomer_format` does not affect templates. Training does not read ColabFold `.m8` hit tables; compute template alignments with hmmsearch/hmmalign instead.
 
 In training, the alignments in the store and those of the monomer datasets follow two rules. The first row of each alignment must be the query; an alignment without a query row is an `alignment_error` and gives its chains no templates. An empty alignment (one whose content, after decompression, is empty or whitespace only) means no hits only if an `EMPTY_TEMPLATE_OK` file is next to it; without the marker it is an `alignment_error`.
 

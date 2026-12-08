@@ -679,7 +679,7 @@ This file representing the full input query in a validated internal format defin
 
   - `template_cif_chain_ids`: List of label chain IDs to use from each corresponding CIF file in `template_cif_paths` (explicit mode). Must name a chain for every file; leave the field out for automatic chain selection.
 
-  - `template_entry_chain_ids`: Removed. The templates of a chain are selected from its alignment, and a query that still has this field, with any value, is an error.
+  - `template_entry_chain_ids`: Deprecated: ignored with a warning and will be removed. The templates of a chain are selected from its alignment.
 
   Note: Refer to the {doc}`Template How-To Documentation <template_how_to>` for how to specify these fields if you want to use precomputed template alignments instead of Colabfold alignments for template inputs, or see {ref}`CIF Direct Template Mode <inference-cif-direct-templates>` for using template structures directly without alignments.
 

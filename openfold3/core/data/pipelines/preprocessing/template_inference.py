@@ -308,7 +308,8 @@ def collect_inference_template_jobs(
             raise ValueError(
                 f"Chain {chain.chain_ids}: {path} is a preprocessed template cache, "
                 "which is no longer supported; point template_alignment_file_path at "
-                "the raw .sto/.a3m/.m8 template alignment."
+                "the raw .sto/.a3m/.m8 alignment the cache was built from (e.g. the "
+                "path in the original query or query_msa.json) and re-run."
             )
         if not path.name.endswith((*ALIGNMENT_SUFFIXES, M8_SUFFIX)):
             raise ValueError(
