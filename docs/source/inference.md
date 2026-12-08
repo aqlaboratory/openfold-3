@@ -372,12 +372,12 @@ MPS inference is currently ~3-5x faster than CPU-only inference for the same que
 (inference-template-settings)=
 #### 🧬 Template Date Cutoff and Structures
 
-**Template date cutoff.** By default, inference now uses only templates released on or before 2021-09-30; earlier versions applied no date cutoff. The cutoff is a template setting of the runner yaml:
+**Template date cutoff.** By default, inference applies no template date cutoff. For benchmarking, set one in the runner yaml:
 
 ```yaml
 dataset_config_kwargs:
   template:
-    max_release_date: 2021-09-30  # inclusive; null turns the date filter off
+    max_release_date: 2021-09-30  # inclusive
 ```
 
 `template_preprocessor_settings.max_release_date` was removed: any value there, `null` included, is an error that names `dataset_config_kwargs.template.max_release_date`. The other removed template options are listed in the {ref}`configuration reference <full-ref-removed-template-options>`.

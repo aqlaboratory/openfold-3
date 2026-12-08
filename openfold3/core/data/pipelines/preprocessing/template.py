@@ -90,8 +90,7 @@ _REMOVED_FIELDS: dict[str, str | None] = {
     ),
     "max_release_date": (
         "template.max_release_date (at inference "
-        "dataset_config_kwargs.template.max_release_date, default 2021-09-30; null "
-        "there turns the date filter off)"
+        "dataset_config_kwargs.template.max_release_date, default: no cutoff)"
     ),
     "mode": None,
     "create_logs": None,

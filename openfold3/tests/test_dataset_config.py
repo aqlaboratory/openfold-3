@@ -582,7 +582,7 @@ class TestTemplateInferenceDefaults:
         ).template
 
         assert template.take_top_k is True
-        assert template.max_release_date == _CUTOFF_2021
+        assert template.max_release_date is None
         assert (
             template.cache.template_chain_cache_max_bytes
             == _INFERENCE_CHAIN_CACHE_BYTES
@@ -590,14 +590,6 @@ class TestTemplateInferenceDefaults:
         assert template.n_templates == 4
         assert template.filter.min_hit_length == 8
         assert template.filter.max_subsequence_ratio == 0.95
-
-    def test_explicit_null_turns_the_inference_cutoff_off(self):
-        template = InferenceDatasetConfigKwargs.model_validate(
-            {"template": {"max_release_date": None}}
-        ).template
-
-        assert template.max_release_date is None
-        assert template.take_top_k is True
 
     def test_release_date_diff_is_rejected_at_inference(self):
         """Inference queries have no release date, so the setting cannot apply."""

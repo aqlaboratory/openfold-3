@@ -369,10 +369,9 @@ class TrainingDatasetSpec(DatasetSpec):
         return values
 
 
-# Inference template defaults: the first selected templates, released on or before
-# the cutoff, with the parsed template chains cached across seeds
+# Inference template defaults: the first selected templates, no date cutoff, with
+# the parsed template chains cached across seeds
 _INFER_TEMPLATE = InferenceTemplateSettings(
-    max_release_date=_CUTOFF_2021,
     cache=TemplateCacheSettings(template_chain_cache_max_bytes=512 * 2**20),
 )
 

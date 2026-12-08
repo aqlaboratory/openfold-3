@@ -122,7 +122,7 @@ dataset_config_kwargs:
   template:
     n_templates: 4
     take_top_k: true
-    max_release_date: 2021-09-30  # inclusive; null disables the date filter
+    max_release_date: null  # inclusive date; null applies no date filter
     filter:
       max_subsequence_ratio: 0.95
       min_hit_length: 10
