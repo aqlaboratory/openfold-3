@@ -2332,3 +2332,28 @@ Third consecutive night of the Brev-runner-registration-timeout signature first 
 | test-pixi-amd | **SKIPPED** | — | same guard |
 
 Expected skip on the secondary slot (intended for other repos, not `aqlaboratory/openfold-3`) — same pattern as every prior night in this log. Does not affect the day's coverage line above (based on the primary slot, run #440, per this log's established convention).
+
+---
+
+## 2026-12-09
+
+### Run #442 — primary nightly (schedule `17 3 * * *`, main @ `0e3294e` (PR #537 "fix: reject non_canonical_residues positions outside the sequence", new since run #440/#441's `2a40e80`, 12-08), [48220874787](https://github.com/aqlaboratory/openfold-3/actions/runs/48220874787))
+
+| Job | State | Duration | Notes |
+|-----|-------|----------|-------|
+| test-pixi-cuda-brev (openfold3-cuda12) | **PASSED** | 27m42s | `test-openfold-docker-pixi` 03:32:42–04:00:24. |
+| test-pixi-cuda-brev (openfold3-cuda13) | **PASSED** | 26m48s | `test-openfold-docker-pixi` 03:32:36–03:59:24. |
+| test-pixi-amd (openfold3-rocm7) | **PASSED** | 46m12s | `test-openfold-docker-pixi-amd` 03:26:23–04:12:35. |
+
+**2026-12-09: 3/3 passed · 0 skipped · 0 queued · 0 need attention**
+
+First fully clean night since 12-05, ending the four-night Brev-runner-registration-timeout streak (12-06 through 12-08). Main advanced from `2a40e80` (unchanged 12-05–12-08) to `0e3294e` (PR #537) — no regression observed on any tracked job. Two out-of-scope job entries in this same run are noted for completeness, neither counted in the coverage line above: (1) `test-pixi-cuda-brev (openfold3-cuda12) / stop-brev-runner` **FAILED** at "Delete Brev runner" (04:00:26–04:20:52, 20m26s) — `Failed to remove instances check your provider console: Brev instances were not deleted: runner-ltg7hmlf`; cleanup-step failure after the tracked test job had already passed, worth a human confirming instance `runner-ltg7hmlf` was actually torn down and isn't accruing cost. (2) `test-pixi-amd (openfold3-rocm10)` (matrix leg not in this log's three-job scope) **FAILED** `test-openfold-docker-pixi-amd` (04:12:37–04:42:30, 29m53s) — pytest `FAILED openfold3/tests/inference/test_pocket_constraints.py::test_pocket_constraint_localizes_ligand - requests.exceptions.ConnectionError: HTTPSConnectionPool(host='api.colabfold.com', port=443): Read timed out.`, the same recurring external ColabFold MSA-server timeout signature seen on prior `code`-classified incidents in this log; the tracked `rocm7` leg on the same runner ran clean immediately before it. No new entries required in `test-failures.md` or `aws-outage-failures.md` tonight — both non-passes above are outside this log's tracked-job scope.
+
+### Run #443 — secondary nightly (schedule `17 4 * * *`, main @ `0e3294e` (unchanged), [48228398719](https://github.com/aqlaboratory/openfold-3/actions/runs/48228398719))
+
+| Job | State | Duration | Notes |
+|-----|-------|----------|-------|
+| test-pixi-cuda-brev | **SKIPPED** | — | `if:` guard: `github.event_name != 'schedule' \|\| (vars.RUN_NIGHTLY == 'true' && github.event.schedule == vars.NIGHTLY_CRON)` evaluated false on this slot (`17 4 * * *`) — job-level skip before matrix expansion |
+| test-pixi-amd | **SKIPPED** | — | same guard |
+
+Expected skip on the secondary slot (intended for other repos, not `aqlaboratory/openfold-3`) — same pattern as every prior night in this log. Does not affect the day's coverage line above (based on the primary slot, run #442, per this log's established convention).
