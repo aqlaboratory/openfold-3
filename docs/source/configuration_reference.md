@@ -26,8 +26,8 @@ Defines overall experiment parameters, including execution mode and seed configu
 - `output_dir` *(Path)*: Directory where outputs will be written (default: `./`)
 - `log_dir` *(Path | None)*: Directory for logs (default: `null`)
 - `fp32_matmul_precision` *(str)*: fp32 matmul precision, passed to [`torch.set_float32_matmul_precision`](https://docs.pytorch.org/docs/stable/generated/torch.set_float32_matmul_precision.html) - `highest`, `high` or `medium`. Also selects the precision of fp32 matmuls in OpenFold3's Triton kernels. The `--use_tf32` option of `run_openfold` overrides it: `true` sets `high`, `false` sets `highest` (default: `high` for `predict`, `highest` for `train`)
-- `seeds` *(int | list[int])*: Starting seed or list of random seeds for inference (default: `[42]`)
-- `num_seeds` *(int | None)*: Number of seeds to generate if only a starting seed is provided (default: `null`)
+- `seeds` *(int | list[int])*: List of random seeds for inference, or a starting seed to generate `num_seeds` seeds from. A single int is only valid if `num_seeds` is set (default: `[42]`)
+- `num_seeds` *(int | None)*: Number of seeds to generate from the starting seed in `seeds`. Only valid when `seeds` is a single seed (default: `null`)
 - `use_msa_server` *(bool)*: Whether to use ColabFold MSA server (default: `true`)
 - `use_templates` *(bool)*: Whether to use template structures (default: `true`)
 - `skip_existing` *(bool)*: Skip results that already exist (default: `false`)
@@ -86,10 +86,10 @@ pl_trainer_args:
 
 Specifies model presets and custom architecture modifications.
 
-**Pydantic Model**: [`ModelUpdate`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/project_entry.py#L28)
+**Pydantic Model**: [`InferenceModelUpdate`/`TrainingModelUpdate`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/project_entry.py), subclasses of `ModelUpdate` with the mode's default presets
 
 **All Options**:
-- `presets` *(list[str])*: List of model presets to apply (default: `[]`)
+- `presets` *(list[str])*: List of model presets to apply (default: `[predict]` for inference, `[train]` for training). A `model_update` that leaves out `presets` keeps the default list; one that gives `presets` replaces it, so list `predict` (or `train`) along with any other presets
   - `predict`: Inference configuration (required for inference)
   - `low_mem`: Low memory mode for large structures
 - `custom` *(dict)*: Custom model configuration overrides (default: `{}`).
@@ -119,14 +119,15 @@ model_update:
 **Pydantic Model**: Fields on [`InferenceExperimentConfig`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/entry_points/validator.py#L347)
 
 **All Options**:
-- `inference_ckpt_path` *(Path | None)*: Path to model checkpoint file (`.pt` file)
-  - Default: `$HOME/.openfold3/of3_ft3_v1.pt`
-  - Will download parameters if not present
 - `inference_ckpt_name` *(str | None)*: Name of the model checkpoint to use.
-  - Default: `openfold3_p2_v1`
-  - Must be a key in `OPENFOLD_MODEL_CHECKPOINT_REGISTRY`(https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/entry_points/parameters.py#L29)
+  - Must be a key in [`OPENFOLD_MODEL_CHECKPOINT_REGISTRY`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/entry_points/parameters.py#L29)
+  - Default: `openbind-2025-06-30-174k`
+  - Mutually exclusive with `inference_ckpt_path`
+- `inference_ckpt_path` *(Path | None)*: Path to model checkpoint file (`.pt` file)
+  - If not set, the file for `inference_ckpt_name` in the checkpoint directory is used, where the checkpoint directory is the one recorded in the `<cache_path>/ckpt_root` file (or `cache_path` itself if the file doesn't exist). The parameter file must already exist; `setup_openfold` downloads it.
+  - Mutually exclusive with `inference_ckpt_name`
 - `cache_path` *(Path | None)*: Directory for storing cached model parameters
-  - Default: `$HOME/.openfold3/`
+  - Default: `$OPENFOLD_CACHE` or `$HOME/.openfold3/`
 - `user_default_runner_yaml_path` *(Path | None)*: Path to the automatically loaded user-default `runner.yml`. Recorded in `experiment_config.json` for run traceability.
 
 ---
@@ -165,15 +166,15 @@ Configures MSA, template, and pocket sampling feature generation.
 
 **All Options**:
 - `ccd_file_path` *(FilePath | None)*: Path to Chemical Component Dictionary file, uses CCD from Biotite if null (default: `null`)
-- `msa` *(MSASettings)*: MSA processing settings (see below)
-- `template` *(TemplateSettings)*: Template processing settings (see below)
+- `msa` *(InferenceMSASettings)*: MSA processing settings (see below)
+- `template` *(InferenceTemplateSettings)*: Template processing settings (see below)
 - `pocket_sampling` *(PocketSamplingSettings)*: Pocket-guided ligand proposal sampling settings (see below)
 
 #### 3.7.1. MSA Settings (`msa`)
 
 Controls how MSAs are parsed and processed into features.
 
-**Pydantic Model**: [`MSASettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py#L32)
+**Pydantic Model**: [`InferenceMSASettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py), a subclass of `MSASettings` with the inference defaults
 
 **All Options**:
 - `max_rows_paired` *(int)*: Maximum rows for paired MSAs (default: `8191`)
@@ -201,7 +202,7 @@ dataset_config_kwargs:
 
 Controls template structure processing.
 
-**Pydantic Model**: [`TemplateSettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py#L113)
+**Pydantic Model**: [`InferenceTemplateSettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py), a subclass of `TemplateSettings` with the inference defaults
 
 **All Options**:
 - `n_templates` *(int)*: Number of templates to use (default: `4`)

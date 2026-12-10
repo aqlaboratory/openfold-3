@@ -131,13 +131,15 @@ This command uses the `run_openfold` binary, for which the source code is availa
 
 **Optional arguments**
 
-- `--inference-ckpt-path` *(Path, optional)*
-    - Path to a model checkpoint file (`.pt` file)
-    - Will use a default checkpoint if not specified, which will be downloaded on the first inference run. See {doc}`parameters_reference`
- for details 
+- `--inference-ckpt-name` *(str, optional)*
+    - Name of model checkpoint from a supported list to be used for inference.
+    - Overrides `inference_ckpt_path` and `inference_ckpt_name` in the runner yaml. See {doc}`parameters_reference`.
+    - Mutually exclusive with `--inference-ckpt-path`
 
-- `--inference-ckpt-name` *(str, optional, default = `openfold3_p2_v1`)* 
-    - Name of model checkpoint from a supported list to be used for inference. Only used if `inference_ckpt_path` is `None`. See {{doc}`parameters_reference` for information 
+- `--inference-ckpt-path` *(Path, optional)*
+    - Path to a model checkpoint file (`.pt` file) to be used for inference.
+    - Overrides `inference_ckpt_path` and `inference_ckpt_name` in the runner yaml. See {doc}`parameters_reference`.
+    - Mutually exclusive with `--inference-ckpt-name`
 
 - `--use-msa-server` *(bool, optional, default = True)*
     - Whether to use the ColabFold server for MSA generation.
@@ -149,8 +151,8 @@ This command uses the `run_openfold` binary, for which the source code is availa
     - Number of diffusion samples per query.
 
 - `--num-model-seeds` *(int, optional)*
-    - Number of random seeds to use per query, generated from a starting seed.
-    - To manually select specific seeds, please use the `runner.yml` and refer to the {ref}`Custom Random Seeds section <custom-random-seeds-inference>` below, which also explains how the starting seed is chosen.
+    - Number of random seeds to use per query, generated from the fixed starting seed `42`. Overrides `experiment_settings.seeds` and `experiment_settings.num_seeds` in the `runner.yml`.
+    - To select specific seeds or another starting seed, use the runner yaml. See {ref}`Custom Random Seeds section <custom-random-seeds-inference>` below.
 
 - `--runner-yaml` *(Path, optional, default = null)*
     - YAML config for full control over model and data parameters. See the {doc}`configuration reference <configuration_reference>` and [full configuration reference file](https://github.com/aqlaboratory/openfold-3/blob/main/examples/reference_full_config/full_config.yml) for all available options.
@@ -237,7 +239,7 @@ pl_trainer_args:
 ---
 
 (custom-random-seeds-inference)=
-#### 🌱 Change the random seeds for the model 
+#### 🌱 Change the random seeds for the model
 
 By default, only 1 random model seed is used with 5 diffusion samples, in which case, one inference run will be performed, yielding 5 output structures using the same seed.
 
@@ -250,14 +252,30 @@ experiment_settings:
   seeds:
     - 100
     - 101
-    - ... 
+    - ...
 ```
 
-Seeding behavior is controlled in the following priority:
-- Command line argument `--num-model-seeds`
-- `runner.yml` via the `experiment_settings.seeds` field.
+Alternatively, give a starting seed and the number of seeds to generate from it. The starting seed itself is not one of the generated seeds:
 
-When `--num-model-seeds N` is given, `N` seeds are generated starting from the first seed in `experiment_settings.seeds` (`42` by default). The listed seeds themselves are then not used, so `--num-model-seeds 1` runs a single generated seed, not seed `42`. To run exactly the seeds you list, omit `--num-model-seeds`.
+```yaml
+experiment_settings:
+  seeds: 100
+  num_seeds: 3
+```
+
+resolves to
+
+```yaml
+experiment_settings:
+  seeds:
+    - 625644691
+    - 3310491232
+    - 3030156252
+```
+
+Giving `num_seeds` with a list of seeds, or a single seed without `num_seeds`, is an error. The dumped `experiment_config.json` includes only the generated seeds and no `num_seeds`.
+
+The `--num-model-seeds N` command line option replaces these settings: it is a shortcut for `seeds: 42` and `num_seeds: N` (as above, 42 is not itself one of the seeds). Unless `data_module_args.data_seed` is set, the data seed is the first model seed.
 
 ---
 

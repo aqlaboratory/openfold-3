@@ -66,7 +66,6 @@ from openfold3.entry_points.validator import (
     ExperimentConfig,
     InferenceExperimentConfig,
     TrainingExperimentConfig,
-    generate_seeds,
 )
 from openfold3.projects.of3_all_atom import safe_globals  # noqa: F401
 from openfold3.projects.of3_all_atom.config.dataset_configs import (
@@ -717,15 +716,7 @@ class InferenceExperimentRunner(ExperimentRunner):
 
     experiment_config: InferenceExperimentConfig
 
-    def __init__(
-        self,
-        experiment_config: InferenceExperimentConfig,
-        num_diffusion_samples: int | None = None,
-        num_model_seeds: int | None = None,
-        use_msa_server: bool | None = None,
-        use_templates: bool | None = None,
-        output_dir: Path | None = None,
-    ):
+    def __init__(self, experiment_config: InferenceExperimentConfig):
         super().__init__(experiment_config)
 
         self.experiment_config = experiment_config
@@ -736,13 +727,6 @@ class InferenceExperimentRunner(ExperimentRunner):
         self.seeds = experiment_config.experiment_settings.seeds
         self.output_writer_settings = experiment_config.output_writer_settings
 
-        self.update_config_with_cli_args(
-            num_diffusion_samples,
-            num_model_seeds,
-            output_dir,
-            use_msa_server,
-            use_templates,
-        )
         msa_settings = experiment_config.msa_computation_settings
         intermediate_root = self.output_dir / INFERENCE_INTERMEDIATES_DIRNAME
         msa_settings._set_workspace_root(intermediate_root / MSA_INTERMEDIATE_DIRNAME)
@@ -754,17 +738,6 @@ class InferenceExperimentRunner(ExperimentRunner):
             / msa_settings.run_directory_name
         )
 
-    def set_num_diffusion_samples(self, num_diffusion_samples: int) -> None:
-        update_dict = {
-            "architecture": {
-                "shared": {
-                    "diffusion": {"no_full_rollout_samples": num_diffusion_samples}
-                }
-            }
-        }
-        model_config = self.model_config
-        model_config.update(update_dict)
-
     @cached_property
     def num_diffusion_samples(self) -> int:
         return self.model_config.architecture.shared.diffusion.no_full_rollout_samples
@@ -774,42 +747,6 @@ class InferenceExperimentRunner(ExperimentRunner):
         """Instantiate without random initialization to speed up inference setup."""
         with skip_random_init():
             return self.project_entry.runner(self.model_config, log_dir=self.log_dir)
-
-    def update_config_with_cli_args(
-        self,
-        num_diffusion_samples: int | None,
-        num_model_seeds: int | None,
-        output_dir: Path | None,
-        use_msa_server: bool | None = None,
-        use_templates: bool | None = None,
-    ):
-        """Updates configuration given command line args.
-
-        ``use_msa_server`` and ``use_templates`` are tri-state: ``None`` means the
-        argument was not provided, so the runner yaml / config value is left as-is.
-        An explicit ``True`` or ``False`` overrides the yaml / config value.
-        """
-        if output_dir:
-            self.experiment_config.experiment_settings.output_dir = output_dir
-
-        if num_diffusion_samples:
-            logger.info(f"Set diffusion samples to {num_diffusion_samples}")
-            self.set_num_diffusion_samples(num_diffusion_samples)
-
-        if num_model_seeds:
-            # Start from configured seed
-            configured_seeds = self.experiment_config.experiment_settings.seeds
-            if isinstance(configured_seeds, int):
-                start_seed = configured_seeds
-            else:
-                start_seed = configured_seeds[0] if configured_seeds else 42
-            self.seeds = generate_seeds(start_seed, num_model_seeds)
-
-        if use_msa_server is not None:
-            self.experiment_config.experiment_settings.use_msa_server = use_msa_server
-
-        if use_templates is not None:
-            self.experiment_config.experiment_settings.use_templates = use_templates
 
     @cached_property
     def use_msa_server(self) -> bool:
