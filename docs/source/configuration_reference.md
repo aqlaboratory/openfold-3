@@ -86,10 +86,10 @@ pl_trainer_args:
 
 Specifies model presets and custom architecture modifications.
 
-**Pydantic Model**: [`ModelUpdate`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/project_entry.py#L28)
+**Pydantic Model**: [`InferenceModelUpdate`/`TrainingModelUpdate`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/project_entry.py), subclasses of `ModelUpdate` with the mode's default presets
 
 **All Options**:
-- `presets` *(list[str])*: List of model presets to apply (default: `[]`)
+- `presets` *(list[str])*: List of model presets to apply (default: `[predict]` for inference, `[train]` for training). A `model_update` that leaves out `presets` keeps the default list; one that gives `presets` replaces it, so list `predict` (or `train`) along with any other presets
   - `predict`: Inference configuration (required for inference)
   - `low_mem`: Low memory mode for large structures
 - `custom` *(dict)*: Custom model configuration overrides (default: `{}`).
@@ -165,15 +165,15 @@ Configures MSA, template, and pocket sampling feature generation.
 
 **All Options**:
 - `ccd_file_path` *(FilePath | None)*: Path to Chemical Component Dictionary file, uses CCD from Biotite if null (default: `null`)
-- `msa` *(MSASettings)*: MSA processing settings (see below)
-- `template` *(TemplateSettings)*: Template processing settings (see below)
+- `msa` *(InferenceMSASettings)*: MSA processing settings (see below)
+- `template` *(InferenceTemplateSettings)*: Template processing settings (see below)
 - `pocket_sampling` *(PocketSamplingSettings)*: Pocket-guided ligand proposal sampling settings (see below)
 
 #### 3.7.1. MSA Settings (`msa`)
 
 Controls how MSAs are parsed and processed into features.
 
-**Pydantic Model**: [`MSASettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py#L32)
+**Pydantic Model**: [`InferenceMSASettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py), a subclass of `MSASettings` with the inference defaults
 
 **All Options**:
 - `max_rows_paired` *(int)*: Maximum rows for paired MSAs (default: `8191`)
@@ -201,7 +201,7 @@ dataset_config_kwargs:
 
 Controls template structure processing.
 
-**Pydantic Model**: [`TemplateSettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py#L113)
+**Pydantic Model**: [`InferenceTemplateSettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py), a subclass of `TemplateSettings` with the inference defaults
 
 **All Options**:
 - `n_templates` *(int)*: Number of templates to use (default: `4`)
