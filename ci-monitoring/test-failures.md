@@ -1334,3 +1334,29 @@ Second consecutive night (12-06, 12-07) with the exact same Brev-runner-registra
 ### Assessment
 
 Third consecutive night (12-06, 12-07, 12-08) of the Brev-runner-registration-timeout signature, and the first where it has taken out both Brev matrix legs in the same run rather than isolating to cuda12 (12-06, 12-07 both had cuda13 passing clean). Both legs tonight show the same shape: Brev's own provisioning reports `Instance is ready!` roughly 15 minutes after creation (consistent with the ~15-minute ready time seen on 12-06/12-07), but the instance never shows up to GitHub as a registered self-hosted runner carrying the expected label within the action's ~20-minute post-ready wait window. Different instance IDs each night and each leg (`runner-b4iycu1c` 12-06, `runner-gmkkez6t` 12-07, `runner-vzm24ox7`/`runner-wbfvwnvc` tonight), ruling out a single bad instance and reinforcing that this is systemic in the Brev→GitHub-Actions runner-registration path (startup script, egress networking from the instance to GitHub, or a timing/load issue). Main unchanged at `2a40e80` for the fourth consecutive night (12-05 through 12-08), ruling out a code-side cause. AMD `rocm7` leg unaffected, passing clean all three nights. **Flagged for a human, now more urgently given three consecutive nights and tonight's spread to both legs:** check the Brev/OMSF-Brev console directly for the instance boot/cloud-init or runner-agent logs (not exposed through the GitHub Actions API) to determine why the GitHub Actions runner service isn't registering, and confirm whether the repeatedly-failing `brev delete` cleanup calls (seen on 12-06 and 12-07, pattern likely continues tonight) are leaving orphaned billable instances.
+
+---
+
+## 2026-12-10
+
+**Cause:** `code` — all three tracked jobs (both Brev CUDA legs plus the AMD `rocm7` leg), and the out-of-scope `rocm10` leg, failed on the same external ColabFold MSA-server outage: every pytest `FAILED` line is `requests.exceptions.ConnectionError: HTTPSConnectionPool(host='api.colabfold.com', port=443): Read timed out.` This is the same signature classified `code` on 12-09 (that night isolated to the out-of-scope `rocm10` leg), but tonight it spread to every leg in the run — consistent with `api.colabfold.com` itself degrading or going unreachable for the full 03:26–04:14 window rather than anything runner- or code-side.
+
+- **Run ID:** [48464415390](https://github.com/aqlaboratory/openfold-3/actions/runs/48464415390) (run #444, primary nightly, schedule `17 3 * * *`)
+- **Branch:** main @ `0e3294e12a06433efa960916456fb799cacda9c1` (unchanged since run #442/#443, 12-09)
+
+### Failed jobs
+
+| Job | Job ID | Test | Error |
+|-----|--------|------|-------|
+| `test-pixi-cuda-brev (openfold3-cuda12) / test-openfold-docker-pixi` | 148876468568 | `test_inference_writes_outputs[msa-no_templates-ubiquitin]@accelerator-serial`, `test_inference_writes_outputs[msa-templates-ubiquitin]@accelerator-serial`, `test_pocket_constraints.py::test_pocket_constraint_localizes_ligand@accelerator-serial` (3 failed, 2118 passed) | `requests.exceptions.ConnectionError: HTTPSConnectionPool(host='api.colabfold.com', port=443): Read timed out.` on all 3 |
+| `test-pixi-cuda-brev (openfold3-cuda13) / test-openfold-docker-pixi` | 148876477689 | identical 3 test IDs as cuda12 (3 failed, 2118 passed) | identical `ConnectionError`/read-timeout on all 3 |
+| `test-pixi-amd (openfold3-rocm7) / test-openfold-docker-pixi-amd` | 148872655871 | `test_inference_writes_outputs[msa-templates-ubiquitin]` (1 failed) | same `requests.exceptions.ConnectionError: HTTPSConnectionPool(host='api.colabfold.com', port=443): Read timed out.`, preceded by 6 retries of `Error while fetching result from MSA server` |
+| `test-pixi-amd (openfold3-rocm10) / test-openfold-docker-pixi-amd` (out-of-scope leg) | 148882517594 | `test_inference_writes_outputs[msa-no_templates-ubiquitin]` (1 failed, stopped after first failure) | same signature |
+
+### Cleanup
+
+Both `stop-brev-runner` jobs (cuda12: 148892293561, cuda13: 148892923494) **succeeded** — no cleanup failure tonight, no orphaned-Brev-instance risk from this incident.
+
+### Assessment
+
+First night every tracked job has failed in the same run. All four failures (three tracked jobs plus the out-of-scope `rocm10` leg) share one external root cause rather than four independent incidents: `api.colabfold.com` was timing out on every ColabFold MSA-server request for the full ~48-minute run window. Classified `code` per this log's rule — each is a pytest `FAILED` line naming a test with a library exception (`requests.exceptions.ConnectionError`); none of `aws-capacity`/`gpu-unavailable`/`runner-offline` apply (all jobs ran to completion, no capacity/CUDA-busy messages), and `msa-hang` doesn't apply either since there's no literal `TimeoutError: MSA server` string and none of the jobs were `CANCELLED` at the timeout cap. Main unchanged at `0e3294e` since 12-09, ruling out a code-side regression — this reads as a transient outage on ColabFold's side, not an OF3 defect. Nothing to flag for Brev/runner infrastructure: both Brev cleanup jobs succeeded cleanly. No action needed beyond noting the outage; expect tomorrow's run to confirm whether this resolves.
