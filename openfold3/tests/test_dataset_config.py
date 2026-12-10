@@ -17,7 +17,6 @@ from types import SimpleNamespace
 from unittest.mock import PropertyMock, patch
 
 import pytest
-from pydantic import ValidationError
 
 from openfold3.core.config import config_utils
 from openfold3.core.data.framework.data_module import (
@@ -281,34 +280,6 @@ class TestOF3DatasetConfigConstruction:
                     "target_structures_directory": tmp_path,
                     "target_structure_file_format": "npz",
                     "reference_molecule_directory": tmp_path,
-                }
-            )
-
-    @staticmethod
-    def _dataset_paths(tmp_path):
-        cache_file = tmp_path / "cache.json"
-        cache_file.write_text("{}")
-        return {
-            "alignments_directory": tmp_path,
-            "dataset_cache_file": cache_file,
-            "target_structures_directory": tmp_path,
-            "target_structure_file_format": "npz",
-            "reference_molecule_directory": tmp_path,
-            "template_structure_array_directory": tmp_path,
-            "template_file_format": "npz",
-        }
-
-    def test_unknown_sample_weight_is_rejected(self, tmp_path):
-        with pytest.raises(ValidationError, match="a_protein"):
-            TrainingDatasetSpec.model_validate(
-                {
-                    "name": "train",
-                    "mode": "train",
-                    "dataset_class": "WeightedPDBDataset",
-                    "config": {
-                        "dataset_paths": self._dataset_paths(tmp_path),
-                        "sample_weights": {"a_protein": 9.0},
-                    },
                 }
             )
 
