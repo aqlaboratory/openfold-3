@@ -1360,3 +1360,32 @@ Both `stop-brev-runner` jobs (cuda12: 148892293561, cuda13: 148892923494) **succ
 ### Assessment
 
 First night every tracked job has failed in the same run. All four failures (three tracked jobs plus the out-of-scope `rocm10` leg) share one external root cause rather than four independent incidents: `api.colabfold.com` was timing out on every ColabFold MSA-server request for the full ~48-minute run window. Classified `code` per this log's rule — each is a pytest `FAILED` line naming a test with a library exception (`requests.exceptions.ConnectionError`); none of `aws-capacity`/`gpu-unavailable`/`runner-offline` apply (all jobs ran to completion, no capacity/CUDA-busy messages), and `msa-hang` doesn't apply either since there's no literal `TimeoutError: MSA server` string and none of the jobs were `CANCELLED` at the timeout cap. Main unchanged at `0e3294e` since 12-09, ruling out a code-side regression — this reads as a transient outage on ColabFold's side, not an OF3 defect. Nothing to flag for Brev/runner infrastructure: both Brev cleanup jobs succeeded cleanly. No action needed beyond noting the outage; expect tomorrow's run to confirm whether this resolves.
+
+---
+
+## 2026-12-11
+
+**Cause:** `unclassified` — `test-pixi-cuda-brev (openfold3-cuda12)` failed at `start-brev-runner` with the identical Brev-runner-registration-timeout signature as the 12-06–12-08 streak: Brev created the instance and reported it ready, but it never registered as a GitHub Actions runner within the action's wait window. cuda13 and AMD `rocm7` both passed clean; the out-of-scope `rocm10` leg also passed clean.
+
+- **Run ID:** [48705826241](https://github.com/aqlaboratory/openfold-3/actions/runs/48705826241) (run #449, primary nightly, schedule `17 3 * * *`)
+- **Branch:** main @ `0e3294e12a06433efa960916456fb799cacda9c1` (unchanged since run #442/#443/#444/#445, 12-09/12-10)
+
+### Failed/cancelled jobs
+
+| Job | Job ID | Time | Notes |
+|-----|--------|------|-------|
+| `test-pixi-cuda-brev (openfold3-cuda12) / start-brev-runner` | 149716617216 | 03:26:45–04:02:18 (35m33s; "Create Brev runner" step) | **FAILED**: instance `runner-lziga6uw` created at 03:27:06 (`g5.4xlarge Success! Created instance 'runner-lziga6uw'`), `Waiting for instance(s) to be ready...`, then `Instance is ready!` at 03:42:07 — Brev's own provisioning succeeded. From there the action polled GitHub for a registered runner named `runner-lziga6uw` and got `Runner runner-lziga6uw not found. Waiting...` every ~15s for ~19m, until `gha_runner.gh.MissingRunnerLabel: Runner runner-lziga6uw not found` → `RuntimeError: Timeout reached: Runner runner-lziga6uw not found` at 04:02:18. No `InsufficientInstanceCapacity` (rules out `aws-capacity`), no CUDA-busy message (rules out `gpu-unavailable`), job ran to completion not stuck `QUEUED` (rules out `runner-offline` as defined in this log). Does not match `msa-hang`, `parameter-cache`, `build-push`, or `code` either — the test job never started. Classified `unclassified` per this log's rule. `test-openfold-docker-pixi` **SKIPPED** as a direct consequence. |
+| `test-pixi-cuda-brev (openfold3-cuda12) / stop-brev-runner` | 149731368612 | 04:02:21–04:02:42 (21s; "Delete Brev runner" step) | **FAILED** (cleanup): `Removing runner runner-lziga6uw` → `Runner runner-lziga6uw does not exist, skipping...` (consistent with the runner never having registered), then `Removing instances...` → `1 error occurred: * Bad Request` → `subprocess.CalledProcessError: Command '['brev', 'delete', 'runner-lziga6uw']' returned non-zero exit status 1.` A downstream consequence of the `start-brev-runner` failure above, not a separate incident. CLEANUP FAILURE — instance `runner-lziga6uw` may still be billing. |
+
+### Passing jobs
+
+| Job | Status | Job ID | Duration |
+|-----|--------|--------|----------|
+| `test-pixi-cuda-brev (openfold3-cuda13) / test-openfold-docker-pixi` | **success** | 149719728013 | 26m36s (03:34:02–04:00:38) |
+| `test-pixi-cuda-brev (openfold3-cuda13) / stop-brev-runner` | **success** | 149730632530 | 8m20s (04:00:40–04:09:00) |
+| `test-pixi-amd (openfold3-rocm7) / test-openfold-docker-pixi-amd` | **success** | 149716616904 | 40m00s (03:26:44–04:06:44) |
+| `test-pixi-amd (openfold3-rocm10) / test-openfold-docker-pixi-amd` (out-of-scope leg) | **success** | 149733204828 | 43m57s (04:06:46–04:50:43) |
+
+### Assessment
+
+First recurrence of the Brev-runner-registration-timeout signature since the 12-06–12-08 streak, which ended with a clean 12-09 and a clean 12-10 on this front (12-10's failures were an unrelated ColabFold outage affecting all three tracked jobs, see that date's entry). Tonight the signature hit only the cuda12 leg — cuda13 ran clean in 26m36s, and both AMD legs (`rocm7`, `rocm10`) ran clean too — so this reads as isolated to the cuda12 leg rather than a Brev-account-wide outage, the same pattern as the first two nights of the earlier streak (12-06, 12-07) before it spread to both legs on 12-08. Different instance ID (`runner-lziga6uw`) than any prior night, ruling out a single bad instance. Main unchanged at `0e3294e` for the third consecutive night (12-09 through 12-11), ruling out a code-side cause. **Flagged for a human:** recurrence of the registration-timeout signature after two clean nights suggests the underlying Brev→GitHub-Actions runner-registration issue from 12-06–12-08 was not actually fixed, just intermittent — worth the same direct look at the Brev/OMSF-Brev console (instance boot/cloud-init or runner-agent log, not exposed through the GitHub Actions API) recommended in the 12-08 entry, and confirming whether `runner-lziga6uw` is still accruing cost after the failed `brev delete` cleanup call.

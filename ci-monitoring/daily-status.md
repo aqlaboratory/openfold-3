@@ -2384,3 +2384,32 @@ Also failed tonight, outside this log's three-job scope: `test-pixi-amd (openfol
 | test-pixi-amd | **SKIPPED** | — | same guard |
 
 Expected skip on the secondary slot (intended for other repos, not `aqlaboratory/openfold-3`) — same pattern as every prior night in this log. Does not affect the day's coverage line above (based on the primary slot, run #444, per this log's established convention).
+
+---
+
+## 2026-12-11
+
+### Run #449 — primary nightly (schedule `17 3 * * *`, main @ `0e3294e` (unchanged since run #442/#443/#444/#445, 12-09/12-10), [48705826241](https://github.com/aqlaboratory/openfold-3/actions/runs/48705826241))
+
+| Job | State | Duration | Notes |
+|-----|-------|----------|-------|
+| test-pixi-cuda-brev (openfold3-cuda12) | **FAILED** | 35m33s (`start-brev-runner`) | `start-brev-runner` 03:26:45–04:02:18 failed at "Create Brev runner": instance `runner-lziga6uw` created at 03:27:06 and reported `Instance is ready!` at 03:42:07, but never registered as a GitHub Actions runner — `Runner runner-lziga6uw not found. Waiting...` repeated ~19m, then `RuntimeError: Timeout reached: Runner runner-lziga6uw not found`. `test-openfold-docker-pixi` **SKIPPED** as a direct `needs:`-cascade consequence — NOT an `if:`-guard skip (the guard evaluated true on this primary slot). Classified `unclassified` per this log's rule (no `InsufficientInstanceCapacity`, no CUDA-busy message, job ran to completion not stuck `QUEUED`, no pytest failure) — same Brev-runner-registration-timeout signature as the 12-06–12-08 streak, recurring after two clean nights (12-09, 12-10). |
+| test-pixi-cuda-brev (openfold3-cuda13) | **PASSED** | 26m36s | `test-openfold-docker-pixi` 03:34:02–04:00:38 |
+| test-pixi-amd (openfold3-rocm7) | **PASSED** | 40m00s | `test-openfold-docker-pixi-amd` 03:26:44–04:06:44 |
+
+**2026-12-11: 2/3 passed · 0 skipped · 0 queued · 1 need attention · 1 cleanup failure**
+
+rocm10 (informational, not in N/3): **PASSED** — `test-openfold-docker-pixi-amd` 04:06:46–04:50:43, 43m57s.
+
+Also tonight: `test-pixi-cuda-brev (openfold3-cuda12) / stop-brev-runner` (04:02:21–04:02:42, 21s) **FAILED** at "Delete Brev runner" — `Runner runner-lziga6uw does not exist, skipping...` (consistent with the runner never having registered), then `Removing instances...` → `1 error occurred: * Bad Request` → `subprocess.CalledProcessError: Command '['brev', 'delete', 'runner-lziga6uw']' returned non-zero exit status 1.` **CLEANUP FAILURE** — Brev instance `runner-lziga6uw` may still be billing; classified `unclassified`, a downstream consequence of the `start-brev-runner` failure above, not a separate incident. The cuda13 `stop-brev-runner` (04:00:40–04:09:00) succeeded, so only 1 cleanup failure tonight.
+
+First recurrence of the Brev-runner-registration-timeout signature since the 12-06–12-08 streak — tonight it hit only the cuda12 leg (cuda13 and both AMD legs ran clean), unlike 12-08 when it spread to both Brev legs. Main unchanged at `0e3294e` since 12-09. See `test-failures.md` for full detail; not recorded in `aws-outage-failures.md` — `unclassified` is out of that file's `aws-capacity`/`gpu-unavailable`/`runner-offline` scope.
+
+### Run #450 — secondary nightly (schedule `17 4 * * *`, main @ `0e3294e` (unchanged), [48713038440](https://github.com/aqlaboratory/openfold-3/actions/runs/48713038440))
+
+| Job | State | Duration | Notes |
+|-----|-------|----------|-------|
+| test-pixi-cuda-brev | **SKIPPED** | — | `if:` guard: `github.event_name != 'schedule' \|\| (vars.RUN_NIGHTLY == 'true' && github.event.schedule == vars.NIGHTLY_CRON)` evaluated false on this slot (`17 4 * * *`) — job-level skip before matrix expansion |
+| test-pixi-amd | **SKIPPED** | — | same guard |
+
+Expected skip on the secondary slot (intended for other repos, not `aqlaboratory/openfold-3`) — same pattern as every prior night in this log. Does not affect the day's coverage line above (based on the primary slot, run #449, per this log's established convention). Confirms the primary/secondary slot assignment fresh for tonight: `17 3 * * *` executed jobs (run #449), `17 4 * * *` had all jobs skipped (run #450) — consistent with every prior night in this log.
