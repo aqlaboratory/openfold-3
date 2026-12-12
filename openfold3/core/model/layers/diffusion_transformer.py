@@ -125,6 +125,7 @@ class DiffusionTransformerBlock(nn.Module):
         use_cueq_triangle_kernels: bool = False,
         use_triton_triangle_kernels: bool = False,
         use_lma: bool = False,
+        use_megafold_single_attention: bool = False,
         use_high_precision_attention: bool = False,
         _mask_trans: bool = True,
         mask_bias: torch.Tensor | None = None,
@@ -148,6 +149,9 @@ class DiffusionTransformerBlock(nn.Module):
                 Whether to use Triton triangle attention kernel
             use_lma:
                 Whether to use LMA
+            use_megafold_single_attention:
+                Whether to use MegaFold's EvoFlash-3D single attention
+                pair bias.
             use_high_precision_attention:
                 Whether to run attention in high precision
             _mask_trans:
@@ -171,6 +175,7 @@ class DiffusionTransformerBlock(nn.Module):
                 use_cueq_triangle_kernels=use_cueq_triangle_kernels,
                 use_triton_triangle_kernels=use_triton_triangle_kernels,
                 use_lma=use_lma,
+                use_megafold_single_attention=use_megafold_single_attention,
                 use_high_precision_attention=use_high_precision_attention,
                 mask_bias=mask_bias,
                 pair_bias=pair_bias,
@@ -329,6 +334,7 @@ class DiffusionTransformer(nn.Module):
         use_cueq_triangle_kernels: bool = False,
         use_triton_triangle_kernels: bool = False,
         use_lma: bool = False,
+        use_megafold_single_attention: bool = False,
         use_high_precision_attention: bool = False,
         _mask_trans: bool = True,
         pair_bias_cache: list[torch.Tensor] | None = None,
@@ -351,6 +357,9 @@ class DiffusionTransformer(nn.Module):
                 Whether to use Triton triangle attention kernel
             use_lma:
                 Whether to use LMA
+            use_megafold_single_attention:
+                Whether to use MegaFold's EvoFlash-3D single attention
+                pair bias.
             use_high_precision_attention:
                 Whether to run attention in high precision
             _mask_trans:
@@ -392,6 +401,7 @@ class DiffusionTransformer(nn.Module):
                 use_cueq_triangle_kernels=use_cueq_triangle_kernels,
                 use_triton_triangle_kernels=use_triton_triangle_kernels,
                 use_lma=use_lma,
+                use_megafold_single_attention=use_megafold_single_attention,
                 use_high_precision_attention=use_high_precision_attention,
                 _mask_trans=_mask_trans,
                 mask_bias=mask_bias,
