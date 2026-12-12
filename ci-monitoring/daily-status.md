@@ -2413,3 +2413,30 @@ First recurrence of the Brev-runner-registration-timeout signature since the 12-
 | test-pixi-amd | **SKIPPED** | — | same guard |
 
 Expected skip on the secondary slot (intended for other repos, not `aqlaboratory/openfold-3`) — same pattern as every prior night in this log. Does not affect the day's coverage line above (based on the primary slot, run #449, per this log's established convention). Confirms the primary/secondary slot assignment fresh for tonight: `17 3 * * *` executed jobs (run #449), `17 4 * * *` had all jobs skipped (run #450) — consistent with every prior night in this log.
+
+## 2026-12-12
+
+### Run #451 — primary nightly (schedule `17 3 * * *`, main @ `0e3294e` (unchanged since run #442/#443/#444/#445/#449, 12-09 through 12-11), [48924997451](https://github.com/aqlaboratory/openfold-3/actions/runs/48924997451))
+
+| Job | State | Duration | Notes |
+|-----|-------|----------|-------|
+| test-pixi-cuda-brev (openfold3-cuda12) | **PASSED** | 29m54s | `test-openfold-docker-pixi` 03:31:42–04:01:36 |
+| test-pixi-cuda-brev (openfold3-cuda13) | **PASSED** | 29m36s | `test-openfold-docker-pixi` 03:31:35–04:01:11 |
+| test-pixi-amd (openfold3-rocm7) | **PASSED** | 44m19s | `test-openfold-docker-pixi-amd` 03:25:24–04:09:43 |
+
+**2026-12-12: 3/3 passed · 0 skipped · 0 queued · 0 need attention · 0 cleanup failure**
+
+rocm10 (informational, not in N/3): **FAILED** — `test-openfold-docker-pixi-amd` 04:09:45–04:27:46, 18m01s, job id 150486870660. Step metadata shows step 10 ("Run integration test") left `in_progress`/`conclusion: null` while the job itself concluded `failure` — the job log fetch (`gh api .../actions/jobs/150486870660/logs`) returned HTTP 404 `BlobNotFound` on repeated attempts, so the actual pytest failure signature could not be read. Classified `unclassified (log unavailable)` per this log's rule — none of `aws-capacity`/`gpu-unavailable`/`runner-offline`/`msa-hang`/`parameter-cache`/`build-push`/`code` could be confirmed without the log text.
+
+Both `stop-brev-runner` cleanup jobs succeeded clean tonight: cuda13 (04:01:14–04:09:50, 8m36s) and cuda12 (04:01:39–04:09:52, 8m13s) — no cleanup failure, no orphaned-Brev-instance risk. `start-brev-runner` also succeeded both legs (cuda12 6m17s, cuda13 6m10s).
+
+All three tracked jobs passed clean tonight, ending the one-night Brev-registration-timeout blip from 12-11 (different leg, different instance — no recurrence tonight). Main unchanged at `0e3294e` since 12-09. The only item needing attention is the out-of-scope `rocm10` leg's failure, which could not be classified due to an unreadable log — see `test-failures.md`. Not recorded in `aws-outage-failures.md` since `unclassified (log unavailable)` is out of that file's `aws-capacity`/`gpu-unavailable`/`runner-offline` scope.
+
+### Run #452 — secondary nightly (schedule `17 4 * * *`, main @ `0e3294e` (unchanged), [48930487788](https://github.com/aqlaboratory/openfold-3/actions/runs/48930487788))
+
+| Job | State | Duration | Notes |
+|-----|-------|----------|-------|
+| test-pixi-cuda-brev | **SKIPPED** | — | `if:` guard: `github.event_name != 'schedule' \|\| (vars.RUN_NIGHTLY == 'true' && github.event.schedule == vars.NIGHTLY_CRON)` evaluated false on this slot (`17 4 * * *`) — job-level skip before matrix expansion |
+| test-pixi-amd | **SKIPPED** | — | same guard |
+
+Expected skip on the secondary slot (intended for other repos, not `aqlaboratory/openfold-3`) — same pattern as every prior night in this log. Does not affect the day's coverage line above (based on the primary slot, run #451, per this log's established convention). Confirms the primary/secondary slot assignment fresh for tonight: `17 3 * * *` executed jobs (run #451), `17 4 * * *` had all jobs skipped (run #452) — consistent with every prior night in this log.

@@ -1389,3 +1389,34 @@ First night every tracked job has failed in the same run. All four failures (thr
 ### Assessment
 
 First recurrence of the Brev-runner-registration-timeout signature since the 12-06–12-08 streak, which ended with a clean 12-09 and a clean 12-10 on this front (12-10's failures were an unrelated ColabFold outage affecting all three tracked jobs, see that date's entry). Tonight the signature hit only the cuda12 leg — cuda13 ran clean in 26m36s, and both AMD legs (`rocm7`, `rocm10`) ran clean too — so this reads as isolated to the cuda12 leg rather than a Brev-account-wide outage, the same pattern as the first two nights of the earlier streak (12-06, 12-07) before it spread to both legs on 12-08. Different instance ID (`runner-lziga6uw`) than any prior night, ruling out a single bad instance. Main unchanged at `0e3294e` for the third consecutive night (12-09 through 12-11), ruling out a code-side cause. **Flagged for a human:** recurrence of the registration-timeout signature after two clean nights suggests the underlying Brev→GitHub-Actions runner-registration issue from 12-06–12-08 was not actually fixed, just intermittent — worth the same direct look at the Brev/OMSF-Brev console (instance boot/cloud-init or runner-agent log, not exposed through the GitHub Actions API) recommended in the 12-08 entry, and confirming whether `runner-lziga6uw` is still accruing cost after the failed `brev delete` cleanup call.
+
+---
+
+## 2026-12-12
+
+**Cause:** `unclassified (log unavailable)` — the out-of-scope `test-pixi-amd (openfold3-rocm10)` leg concluded `failure`, but the job log could not be fetched to determine the actual signature. All three tracked jobs (both Brev CUDA legs, AMD `rocm7`) passed clean.
+
+- **Run ID:** [48924997451](https://github.com/aqlaboratory/openfold-3/actions/runs/48924997451) (run #451, primary nightly, schedule `17 3 * * *`)
+- **Branch:** main @ `0e3294e12a06433efa960916456fb799cacda9c1` (unchanged since run #442/#443/#444/#445/#449, 12-09 through 12-11)
+
+### Failed jobs
+
+| Job | Job ID | Time | Notes |
+|-----|--------|------|-------|
+| `test-pixi-amd (openfold3-rocm10) / test-openfold-docker-pixi-amd` (out-of-scope leg) | 150486870660 | 04:09:45–04:27:46 (18m01s) | **FAILED**. `gh api repos/aqlaboratory/openfold-3/actions/jobs/150486870660/logs` returned HTTP 404 `BlobNotFound` on repeated attempts — log blob no longer available/not yet materialized. Job-steps metadata (`gh api .../actions/jobs/150486870660`) shows step 10 "Run integration test" left `status: in_progress`, `conclusion: null` even though the job's own conclusion is `failure` — a stale/inconsistent steps snapshot, not useful for classification on its own. Could not confirm `InsufficientInstanceCapacity` (`aws-capacity`), a CUDA-busy message (`gpu-unavailable`), a `QUEUED`-timeout pattern (`runner-offline`), an MSA timeout (`msa-hang`), a checkpoint-cache error (`parameter-cache`), a build/push failure (`build-push`), or a pytest `FAILED` line naming a test (`code`) — none of the Step-3 signatures could be verified without the log text. Classified `unclassified (log unavailable)` per this log's rule. |
+
+### Passing jobs
+
+| Job | Status | Job ID | Duration |
+|-----|--------|--------|----------|
+| `test-pixi-cuda-brev (openfold3-cuda12) / start-brev-runner` | **success** | 150473202913 | 6m17s (03:25:24–03:31:41) |
+| `test-pixi-cuda-brev (openfold3-cuda13) / start-brev-runner` | **success** | 150473202953 | 6m10s (03:25:24–03:31:34) |
+| `test-pixi-cuda-brev (openfold3-cuda12) / test-openfold-docker-pixi` | **success** | 150475204945 | 29m54s (03:31:42–04:01:36) |
+| `test-pixi-cuda-brev (openfold3-cuda13) / test-openfold-docker-pixi` | **success** | 150475163819 | 29m36s (03:31:35–04:01:11) |
+| `test-pixi-cuda-brev (openfold3-cuda12) / stop-brev-runner` | **success** | 150484369162 | 8m13s (04:01:39–04:09:52) |
+| `test-pixi-cuda-brev (openfold3-cuda13) / stop-brev-runner` | **success** | 150484243126 | 8m36s (04:01:14–04:09:50) |
+| `test-pixi-amd (openfold3-rocm7) / test-openfold-docker-pixi-amd` | **success** | 150473202557 | 44m19s (03:25:24–04:09:43) |
+
+### Assessment
+
+All three tracked jobs (both Brev CUDA legs, AMD `rocm7`) ran clean tonight, ending the one-night Brev-registration-timeout blip from 12-11 with no recurrence — both `start-brev-runner` and `stop-brev-runner` succeeded on both legs with no orphaned-instance risk. The only non-pass tonight is the out-of-scope `rocm10` leg, which cannot be classified beyond `unclassified (log unavailable)` because GitHub's log-storage backend returned `BlobNotFound` for this job on every fetch attempt in this run of the routine. Main unchanged at `0e3294e` since 12-09. **Flagged for a human:** the `rocm10` job's log should be checked directly in the GitHub Actions UI (web log viewer sometimes succeeds when the REST logs-download endpoint 404s on a very recently completed job, or the blob may simply be gone) to determine the real failure signature; since `rocm10` is out-of-scope informational-only, this does not block the day's 3/3 coverage but should not be left unclassified indefinitely if it recurs.
