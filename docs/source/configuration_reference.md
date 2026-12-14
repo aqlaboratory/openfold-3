@@ -4,11 +4,11 @@ The [`full_config.yml` file](https://github.com/aqlaboratory/openfold-3/blob/mai
 
 ## 1. Overview
 
-The configuration file is organized into several main sections. Each section corresponds to a specific Pydantic model class defined in the OpenFold3 codebase. When you provide a `runner.yml` file, it **overrides** the default settings defined in [`validator.py`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/entry_points/validator.py).
+The configuration file is organized into sections and subsections corresponding to Pydantic model classes defined in the OpenFold3 codebase. When you provide a `runner.yml` file, it applies on top of the default settings defined in [`validator.py`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/entry_points/validator.py).
 
 ## 2. Important Notes
 
-- **Selective Configuration**: Only specify the settings you want to override in your runner YAML file. All unspecified options will use their default values.
+- **Selective Configuration**: Only specify the settings you want to change. A config section that is a Pydantic model (a fixed set of keys) keeps the defaults of unspecified options. Any other value, including a list or a dict (open-ended keys), replaces the default as a whole. Currently, the only dict with a non-empty default is `max_seq_counts`.
 - **Default Cache Configuration**: Placing a `runner.yml` in `$OPENFOLD_CACHE` (or `~/.openfold3/runner.yml`) automatically sets it as the baseline configuration for all inference runs. This is merged with any explicitly passed `--runner-yaml` file.
 - **Command-line Priority**: Command-line arguments take precedence and will override any values specified in the YAML file.
 - **Reference Implementation**: The full configuration file serves as a reference - create your own simplified runner YAML based on your specific needs. See `examples/example_runner_yamls/` for common usage examples.
@@ -183,7 +183,7 @@ Controls how MSAs are parsed and processed into features.
 - `min_chains_paired_partial` *(int)*: Minimum chains for partial pairing (default: `2`)
 - `pairing_mask_keys` *(list[str])*: Masks to apply during pairing (default: `["shared_by_two", "less_than_600"]`)
 - `moltypes` *(list[MoleculeType])*: Molecule types to process (default: `[0, 1]` for protein and RNA)
-- `max_seq_counts` *(dict)*: Max sequences per MSA file (default includes: uniref90_hits: 10000, uniprot_hits: 50000, etc.)
+- `max_seq_counts` *(dict[str, int])*: Max sequences to read from each MSA file, by file name (default includes: uniref90_hits: 10000, uniprot_hits: 50000, etc.). `.sto`/`.a3m` files not named here are not parsed. Setting it replaces the whole default, so list every MSA file to parse. A count of `0` reads no sequences from that file, including `.npz` files.
 - `msas_to_pair` *(list[str])*: MSA files to use for online pairing (default: `["uniprot_hits", "uniprot"]`)
 - `aln_order` *(list)*: Order to vertically concatenate MSA files (default includes: uniref90_hits, bfd_uniclust_hits, etc.)
 - `paired_msa_order` *(list)*: Order to vertically concatenrate pre-paired MSAs (default: `["colabfold_paired"]`)

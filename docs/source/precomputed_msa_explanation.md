@@ -37,7 +37,7 @@ As shown in the figure above, paired MSAs are only provided for protein chains t
 Users can alter the way MSAs are processed in the OF3 inference pipeline by modifying the [`MSASettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py#L32) class via the `runner.yml` as outlined in the {ref}`Precomputed MSA How-To Guide <5-modifying-msa-settings-for-custom-precomputed-msas>`.
 
 The main settings to update when using custom precomputed MSAs are:
-1. *max_seq_counts*: A dictionary specifying how many sequences to read from each MSA file with the associated name. `.sto` and `.a3m` files whose names are not provided in this dictionary *will not be parsed*; arrays in preparsed `.npz` files are read regardless. A count of `0` disables the alignment of that name, in `.sto`, `.a3m` and `.npz` files alike. For example, to use `custom_database_hits.a3m` MSA files, two changes are needed. First, for the files to be parsed, the following field should be specified:
+1. *max_seq_counts*: A dictionary specifying how many sequences to read from each MSA file with the associated name. `.sto` and `.a3m` files whose names are not provided in this dictionary *will not be parsed*; arrays in preparsed `.npz` files are read regardless. A count of `0` reads no sequences from the alignment of that name, in `.sto`, `.a3m` and `.npz` files alike. Setting `max_seq_counts` in the `runner.yml` replaces the whole default dictionary, so it must list every MSA file to be parsed. For example, to use `custom_database_hits.a3m` MSA files alongside `uniprot_hits` and `mgnify_hits`, two changes are needed. First, for the files to be parsed, the following field should be specified:
 
 ```
 dataset_config_kwargs:

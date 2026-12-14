@@ -54,9 +54,11 @@ class MSASettings(BaseModel):
         moltypes (list[MoleculeType]):
             Molecule types to generate MSA features for. Only "protein" and "rna" are
             supported.
-        max_seq_counts (dict):
-            Maximum number of sequences to use from each MSA file specified by the
-            corresponding key
+        max_seq_counts (dict[str, int]):
+            Maximum number of sequences to read from each MSA file, by file name.
+            .sto/.a3m files not named here are not parsed, and a count of 0 reads
+            no sequences, including from .npz files. A config value replaces the
+            whole default, so it must list every MSA file to parse.
         msas_to_pair (list[str]):
             Designated MSA files to use for online pairing. Requires species information
             to be present in the MSA files in the format outlined in the Precomputed MSA
@@ -78,7 +80,7 @@ class MSASettings(BaseModel):
         MoleculeType.PROTEIN,
         MoleculeType.RNA,
     ]
-    max_seq_counts: dict = {
+    max_seq_counts: dict[str, int] = {
         "uniref90_hits": 10000,
         "uniprot_hits": 50000,
         "bfd_uniclust_hits": 10000000,

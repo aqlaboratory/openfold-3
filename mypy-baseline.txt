@@ -3613,7 +3613,6 @@ openfold3/entry_points/validator.py:0: error: Invalid index type "str | None" fo
 openfold3/entry_points/validator.py:0: error: Module "lightning_fabric.plugins.collectives.torch_collective" does not explicitly export attribute "default_pg_timeout"  [attr-defined]
 openfold3/entry_points/validator.py:0: error: Returning Any from function declared to return "str | None"  [no-any-return]
 openfold3/entry_points/validator.py:0: error: Value of type "int | list[int]" is not indexable  [index]
-openfold3/projects/of3_all_atom/config/dataset_config_components.py:0: error: Missing type arguments for generic type "dict"  [type-arg]
 openfold3/projects/of3_all_atom/config/dataset_config_components.py:0: error: Missing type arguments for generic type "list"  [type-arg]
 openfold3/projects/of3_all_atom/config/dataset_config_components.py:0: error: Missing type arguments for generic type "list"  [type-arg]
 openfold3/projects/of3_all_atom/config/dataset_configs.py:0: error: Argument 1 to "get" of "DatasetConfigRegistry" has incompatible type "Any | None"; expected "str"  [arg-type]
