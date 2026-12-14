@@ -30,7 +30,7 @@ Defines overall experiment parameters, including execution mode and seed configu
 - `num_seeds` *(int | None)*: Number of seeds to generate from the starting seed in `seeds`. Only valid when `seeds` is a single seed (default: `null`)
 - `use_msa_server` *(bool)*: Whether to use ColabFold MSA server (default: `true`)
 - `use_templates` *(bool)*: Whether to use template structures (default: `true`)
-- `skip_existing` *(bool)*: Skip results that already exist (default: `false`)
+- `skip_existing` *(bool)*: Skip `(query, seed)` pairs whose structures already exist for all diffusion samples (default: `false`). See {ref}`Resume an interrupted run <resume-interrupted-run>`.
 
 **Example**:
 ```yaml
