@@ -1,5 +1,62 @@
 # Weekly CI Summary
 
+## Week of 2026-12-08 – 2026-12-14
+
+**Scope:** 7 primary nightly runs (`17 3 * * *`) + 7 secondary nightly runs (`17 4 * * *`, all expected-skip) across 7 nights, all under the current three-job scope (`test-pixi-cuda-brev (openfold3-cuda12)`, `test-pixi-cuda-brev (openfold3-cuda13)`, `test-pixi-amd (openfold3-rocm7)`). No off-schedule `workflow_dispatch` runs this week.
+
+### Days with coverage < full in-scope job count
+
+3 of 7 days — 12-08, 12-10, 12-11; the other four (12-09, 12-12, 12-13, 12-14) were fully clean for the three tracked jobs.
+
+| Date | Primary (03:2x UTC cron) | Secondary (04:2x UTC cron) |
+|---|---|---|
+| 2026-12-08 | 1/3 | SKIP (expected) |
+| 2026-12-09 | 3/3 | SKIP (expected) |
+| 2026-12-10 | 0/3 | SKIP (expected) |
+| 2026-12-11 | 2/3 | SKIP (expected) |
+| 2026-12-12 | 3/3 | SKIP (expected) |
+| 2026-12-13 | 3/3 | SKIP (expected) |
+| 2026-12-14 | 3/3 | SKIP (expected) |
+
+### Count per failure/non-pass class
+
+| Class | Count | Where |
+|---|---|---|
+| `unclassified` | 6 | 12-08 primary ([47978193416](https://github.com/aqlaboratory/openfold-3/actions/runs/47978193416)): `cuda12` and `cuda13` both failed `start-brev-runner` on the Brev-runner-registration-timeout signature (instances created/ready, never registered as GH Actions runners). 12-09 primary ([48220874787](https://github.com/aqlaboratory/openfold-3/actions/runs/48220874787)): `cuda12 / stop-brev-runner` cleanup failure, `Brev instances were not deleted: runner-ltg7hmlf` (Bad Request on delete). 12-11 primary ([48705826241](https://github.com/aqlaboratory/openfold-3/actions/runs/48705826241)): `cuda12` failed `start-brev-runner` on the same registration-timeout signature (instance `runner-lziga6uw`), plus its `stop-brev-runner` cleanup failed as a downstream consequence (`Bad Request`). 12-12 primary ([48924997451](https://github.com/aqlaboratory/openfold-3/actions/runs/48924997451)): out-of-scope `rocm10` leg failed but its log returned HTTP 404 `BlobNotFound` on every fetch attempt — `unclassified (log unavailable)`. |
+| `code` | 5 | 12-09 primary: out-of-scope `rocm10` leg hit a ColabFold MSA-server read-timeout (`test_pocket_constraint_localizes_ligand`). 12-10 primary ([48464415390](https://github.com/aqlaboratory/openfold-3/actions/runs/48464415390)): all three tracked jobs (`cuda12`, `cuda13`, `rocm7`) independently failed on the same external ColabFold outage (`requests.exceptions.ConnectionError` / read timed out against `api.colabfold.com`), plus the out-of-scope `rocm10` leg on the identical signature — 4 occurrences in one run. |
+
+**Most frequent class: `unclassified` (6 of 11 non-passes this week), driven by a recurring Brev-runner-registration-timeout signature that hit `cuda12` twice (12-08, 12-11) and `cuda13` once (12-08), plus two Brev cleanup (`stop-brev-runner`) failures and one log-unavailable `rocm10` case.** `code` (5 of 11) was entirely one clustered external ColabFold MSA-server outage on 12-09/12-10 that hit every leg simultaneously on 12-10 — confirmed external since it recovered cleanly the next night with main unchanged. No `aws-capacity`, `gpu-unavailable`, `runner-offline`, `msa-hang`, `parameter-cache`, or `build-push` occurrences this week.
+
+### Cleanup failures this week
+
+**2** — `test-pixi-cuda-brev (openfold3-cuda12) / stop-brev-runner` on 12-09 and again on 12-11, both `unclassified` (`Brev instances were not deleted` / `Bad Request` on `brev delete`), both downstream consequences of the same leg's registration-timeout failure that night. Both nights' Brev instances (`runner-ltg7hmlf`, `runner-lziga6uw`) were flagged for a human to confirm teardown and check for ongoing billing.
+
+### `test-pixi-amd (openfold3-rocm10)` (informational leg) pass/fail record this week
+
+**4 passed, 3 failed** (not in N/3; informational only) — FAILED 12-08 (ColabFold-outage `code`, see `test-failures.md`), FAILED 12-09 (`code`, ColabFold), FAILED 12-10 (`code`, same outage as tracked jobs), PASSED 12-11, FAILED 12-12 (`unclassified (log unavailable)`), PASSED 12-13, PASSED 12-14.
+
+### Consecutive non-pass streak per job (as of 2026-12-14)
+
+| Job | Current streak | Detail |
+|---|---|---|
+| `test-pixi-cuda-brev (openfold3-cuda12)` | **0 — currently passing** | Failed 12-08 (`unclassified`, Brev registration timeout), passed 12-09, failed 12-10 (`code`, ColabFold), failed 12-11 (`unclassified`, Brev registration timeout again, different instance), then clean every night since — 3 consecutive clean nights (12-12 through 12-14). |
+| `test-pixi-cuda-brev (openfold3-cuda13)` | **0 — currently passing** | Failed 12-08 (same `unclassified` signature as `cuda12` that night), passed 12-09, failed 12-10 (`code`, ColabFold), then clean every night since — 4 consecutive clean nights (12-11 through 12-14). |
+| `test-pixi-amd (openfold3-rocm7)` | **0 — currently passing** | Passed 12-08, passed 12-09, failed 12-10 (`code`, ColabFold outage), then clean every night since — 4 consecutive clean nights (12-11 through 12-14). |
+
+**Headline: a mixed week — three non-clean nights (12-08, 12-10, 12-11), but four consecutive clean nights to close it out (12-11's `cuda12` failure aside, 12-12 through 12-14 were fully clean on all three tracked jobs, both cleanup jobs, and `rocm10`).** The week opened with the Brev-runner-registration-timeout signature hitting both Brev legs simultaneously on 12-08 (a continuation of a pattern first seen 12-06), recovered clean on 12-09, then an external ColabFold MSA-server outage took out every tracked job plus `rocm10` on 12-10 (confirmed external — recovered cleanly the next night with main unchanged), and the registration-timeout signature recurred once more on 12-11 (`cuda12` only, with a downstream cleanup failure). No recurrence of either signature in the final three nights. **Flagged for a human, carried over from daily entries:** confirm whether the two Brev instances left by failed `stop-brev-runner` calls this week (`runner-ltg7hmlf` 12-09, `runner-lziga6uw` 12-11) were actually torn down and aren't still billing, and whether the intermittent Brev-runner-registration-timeout issue (now recurring across 12-06–12-08 and 12-11) has a known root cause yet.
+
+### Data-source notes
+
+- Built from `daily-status.md` entries for 2026-12-08 through 2026-12-14, all previously scanned and classified; today's (12-14) entries were fetched live for this scan.
+- Direct read of the `RUN_NIGHTLY`/`NIGHTLY_CRON` repo variables via `gh api repos/.../actions/variables` remains blocked by this session's proxy allowlist ("Access to this GitHub Actions path is not permitted through this proxy") — the primary/secondary slot call for each night rests on observed job states (SKIPPED vs. executed), not on reading the vars directly; confirmed fresh again tonight, consistent with every prior night.
+
+### Brev vs. AWS retirement — already closed out
+
+No new action needed this week; unchanged from prior weeks' summaries (see 10-28 weekly summary for the original retirement decision).
+
+---
+
+
 ## Week of 2026-12-01 – 2026-12-07
 
 **Scope:** 7 primary nightly runs (`17 3 * * *`) + 7 secondary nightly runs (`17 4 * * *`, all expected-skip) across 7 nights, all under the current three-job scope (`test-pixi-cuda-brev (openfold3-cuda12)`, `test-pixi-cuda-brev (openfold3-cuda13)`, `test-pixi-amd (openfold3-rocm7)`). Three off-schedule `workflow_dispatch` runs this week, all on 12-03, all triggered by `jandom` on branch `jandom/2026-08/ci/run-full-coverage-with-gpu-tests`: 11:23 UTC ([47095417566](https://github.com/aqlaboratory/openfold-3/actions/runs/47095417566), `failure`), 13:21 UTC ([47114787975](https://github.com/aqlaboratory/openfold-3/actions/runs/47114787975), `failure`), 15:02 UTC ([47133651983](https://github.com/aqlaboratory/openfold-3/actions/runs/47133651983), `success`) — not counted in the daily coverage lines below. These predate this week's daily scans and were not classified job-by-job in `test-failures.md`; noted here for completeness only.

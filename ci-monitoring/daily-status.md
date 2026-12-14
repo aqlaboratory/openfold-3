@@ -2467,3 +2467,30 @@ Second consecutive fully clean night (after 12-12), with all three tracked jobs 
 | test-pixi-amd | **SKIPPED** | — | same guard |
 
 Expected skip on the secondary slot (intended for other repos, not `aqlaboratory/openfold-3`) — same pattern as every prior night in this log. Does not affect the day's coverage line above (based on the primary slot, run #453, per this log's established convention). Confirms the primary/secondary slot assignment fresh for tonight: `17 3 * * *` executed jobs (run #453), `17 4 * * *` had all jobs skipped (run #454) — consistent with every prior night in this log.
+
+## 2026-12-14
+
+### Run #455 — primary nightly (schedule `17 3 * * *`, main @ `0e3294e` (unchanged since run #442/#443/#444/#445/#449/#450/#451/#452/#453/#454, 12-09 through 12-13), [49205617237](https://github.com/aqlaboratory/openfold-3/actions/runs/49205617237))
+
+| Job | State | Duration | Notes |
+|-----|-------|----------|-------|
+| test-pixi-cuda-brev (openfold3-cuda12) | **PASSED** | 36m47s | `test-openfold-docker-pixi` 03:38:47–04:15:34. `start-brev-runner` 03:28:57–03:38:46 (9m49s), `stop-brev-runner` 04:15:36–04:21:44 (6m08s), both clean. |
+| test-pixi-cuda-brev (openfold3-cuda13) | **PASSED** | 34m15s | `test-openfold-docker-pixi` 03:38:53–04:13:08. `start-brev-runner` 03:28:57–03:38:52 (9m55s), `stop-brev-runner` 04:13:10–04:19:58 (6m48s), both clean. |
+| test-pixi-amd (openfold3-rocm7) | **PASSED** | 47m19s | `test-openfold-docker-pixi-amd` 03:28:56–04:16:15. |
+
+**2026-12-14: 3/3 passed · 0 skipped · 0 queued · 0 need attention · 0 cleanup failure**
+
+rocm10 (informational, not in N/3): **PASSED** — `test-openfold-docker-pixi-amd` 04:16:17–04:59:57, 43m40s.
+
+Both `stop-brev-runner` cleanup jobs succeeded clean tonight (durations above) — no cleanup failure, no orphaned-Brev-instance risk. `start-brev-runner` also succeeded both legs.
+
+Third consecutive fully clean night (after 12-12, 12-13), with all three tracked jobs and the out-of-scope `rocm10` leg all passing and both Brev cleanup jobs succeeding. Main unchanged at `0e3294e` since 12-09. No new entries required in `test-failures.md` or `aws-outage-failures.md` tonight.
+
+### Run #456 — secondary nightly (schedule `17 4 * * *`, main @ `0e3294e` (unchanged), [49212317656](https://github.com/aqlaboratory/openfold-3/actions/runs/49212317656))
+
+| Job | State | Duration | Notes |
+|-----|-------|----------|-------|
+| test-pixi-cuda-brev | **SKIPPED** | — | `if:` guard: `github.event_name != 'schedule' \|\| (vars.RUN_NIGHTLY == 'true' && github.event.schedule == vars.NIGHTLY_CRON)` evaluated false on this slot (`17 4 * * *`) — job-level skip before matrix expansion |
+| test-pixi-amd | **SKIPPED** | — | same guard |
+
+Expected skip on the secondary slot (intended for other repos, not `aqlaboratory/openfold-3`) — same pattern as every prior night in this log. Does not affect the day's coverage line above (based on the primary slot, run #455, per this log's established convention). Confirms the primary/secondary slot assignment fresh for tonight: `17 3 * * *` executed jobs (run #455), `17 4 * * *` had all jobs skipped (run #456) — consistent with every prior night in this log.
