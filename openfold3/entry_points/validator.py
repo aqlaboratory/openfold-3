@@ -43,7 +43,11 @@ from openfold3.projects.of3_all_atom.config.dataset_configs import (
     InferenceDatasetConfigKwargs,
     TrainingDatasetPaths,
 )
-from openfold3.projects.of3_all_atom.project_entry import ModelUpdate
+from openfold3.projects.of3_all_atom.project_entry import (
+    InferenceModelUpdate,
+    ModelUpdate,
+    TrainingModelUpdate,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -414,7 +418,7 @@ class TrainingExperimentConfig(ExperimentConfig):
     experiment_settings: TrainingExperimentSettings = TrainingExperimentSettings()
     logging_config: LoggingConfig = LoggingConfig()
     checkpoint_config: CheckpointConfig = CheckpointConfig()
-    model_update: ModelUpdate = ModelUpdate(presets=["train"])
+    model_update: TrainingModelUpdate = TrainingModelUpdate()
     data_module_args: DataModuleArgs = DataModuleArgs()
 
     @model_validator(mode="after")
@@ -516,7 +520,7 @@ class InferenceExperimentConfig(ExperimentConfig):
     cache_path: Path | None = None
 
     experiment_settings: InferenceExperimentSettings = InferenceExperimentSettings()
-    model_update: ModelUpdate = ModelUpdate(presets=["predict"])
+    model_update: InferenceModelUpdate = InferenceModelUpdate()
     data_module_args: DataModuleArgs = DataModuleArgs()
     dataset_config_kwargs: InferenceDatasetConfigKwargs = InferenceDatasetConfigKwargs()
     output_writer_settings: OutputWritingSettings = OutputWritingSettings()

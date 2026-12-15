@@ -29,7 +29,7 @@ These fields are parsed by the DataModule to create the appropriate Dataset clas
 """
 
 import warnings
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import Any, TypeVar
 
 from pydantic import (
@@ -52,14 +52,17 @@ from openfold3.core.data.pipelines.preprocessing.template import (
     TemplatePreprocessorSettings,
 )
 from openfold3.projects.of3_all_atom.config.dataset_config_components import (
-    ChainCropSettings,
+    ChainCroppedCropSettings,
     CropSettings,
-    CropWeights,
+    DistillationLossConfig,
+    InferenceMSASettings,
+    InferenceTemplateSettings,
     LossConfig,
+    MonomerCropSettings,
     MSASettings,
     SampleWeights,
     TemplateSettings,
-    TokenCropSettings,
+    ValidationCropSettings,
 )
 from openfold3.projects.of3_all_atom.config.inference_query_format import (
     InferenceQuerySet,
@@ -141,49 +144,6 @@ class TrainingDatasetPaths(BaseModel):
         return self
 
 
-def _overlay_on_model(default: BaseModel, update: Any) -> Any:
-    """Return `default`'s fields overlaid with the fields given in `update`.
-
-    `update` may be a mapping or an instance of `default`'s type, in which case
-    only the fields pydantic records as set count. Anything else is returned
-    unchanged for normal validation to accept or reject. Recursion only
-    descends into fields whose default is itself a model. Any other value,
-    including a dict, replaces the default whole.
-    """
-    if isinstance(update, type(default)):
-        update = update.model_dump(exclude_unset=True)
-    # Pass through non-mapping data to be handled by Pydantic's normal validators
-    if not isinstance(update, Mapping):
-        return update
-
-    merged = default.model_dump()
-    for key, value in update.items():
-        # Keys not on the model are passed through for Pydantic's normal validators
-        default_value = getattr(default, key, None)
-        if isinstance(default_value, BaseModel):
-            merged[key] = _overlay_on_model(default_value, value)
-        else:
-            merged[key] = value
-    return merged
-
-
-def _overlay_on_field_defaults(model_cls: type[BaseModel], data: Any) -> Any:
-    """Overlay each model-valued field given in `data` on `model_cls`'s default
-    for that field (see `_overlay_on_model`). The input is not modified."""
-    # Pass through non-mapping data to be handled by Pydantic's normal validators
-    if not isinstance(data, Mapping):
-        return data
-
-    data = dict(data)
-    for field_name, field_info in model_cls.model_fields.items():
-        if field_name not in data:
-            continue
-        default = field_info.get_default(call_default_factory=True)
-        if isinstance(default, BaseModel):
-            data[field_name] = _overlay_on_model(default, data[field_name])
-    return data
-
-
 class DefaultDatasetConfigSection(BaseModel):
     """Base configuration settings for all atom datasets.
 
@@ -211,14 +171,6 @@ class DefaultDatasetConfigSection(BaseModel):
     template: TemplateSettings = TemplateSettings()
     crop: CropSettings = CropSettings()
     loss: LossConfig = LossConfig()
-
-    @model_validator(mode="before")
-    @classmethod
-    def merge_partial_update_with_defaults(cls, data: Any) -> Any:
-        """Apply partial nested sections on top of this class's defaults rather
-        than replacing them, so that e.g. `crop: {token_crop: {enabled: false}}`
-        keeps the dataset's other crop settings."""
-        return _overlay_on_field_defaults(cls, data)
 
 
 class DatasetConfigRegistry:
@@ -260,92 +212,36 @@ def register_dataset_config(name: str) -> Callable[[_ConfigT], _ConfigT]:
 
 @register_dataset_config("WeightedPDBDataset")
 class WeightedPDBConfig(DefaultDatasetConfigSection):
-    crop: CropSettings = CropSettings(
-        chain_crop=ChainCropSettings(enabled=True),
-    )
+    crop: ChainCroppedCropSettings = ChainCroppedCropSettings()
     sample_weights: SampleWeights = SampleWeights()
 
 
 @register_dataset_config("ProteinMonomerDataset")
 class ProteinMonomerConfig(DefaultDatasetConfigSection):
     sample_in_order: bool = True
-    crop: CropSettings = CropSettings(
-        token_crop=TokenCropSettings(
-            crop_weights=CropWeights(
-                contiguous=0.25,
-                spatial=0.75,
-                spatial_interface=0.0,
-            )
-        )
-    )
-    loss: LossConfig = LossConfig(
-        loss_weights={
-            "bond": 0.0,
-            "smooth_lddt": 4.0,
-            "mse": 4.0,
-            "distogram": 3e-2,
-            # These losses are zero for the protein_monomer_distillation set
-            "experimentally_resolved": 0.0,
-            "plddt": 0.0,
-            "pae": 0.0,
-            "pde": 0.0,
-        }
-    )
+    crop: MonomerCropSettings = MonomerCropSettings()
+    loss: DistillationLossConfig = DistillationLossConfig()
 
 
 @register_dataset_config("RNAMonomerDataset")
 class RNAMonomerConfig(DefaultDatasetConfigSection):
-    crop: CropSettings = CropSettings(
-        token_crop=TokenCropSettings(
-            crop_weights=CropWeights(
-                contiguous=0.25,
-                spatial=0.75,
-                spatial_interface=0.0,
-            )
-        )
-    )
-    loss: LossConfig = LossConfig(
-        loss_weights={
-            "bond": 0.0,
-            "smooth_lddt": 4.0,
-            "mse": 4.0,
-            "distogram": 3e-2,
-            # These losses are zero for the protein_monomer_distillation set
-            "experimentally_resolved": 0.0,
-            "plddt": 0.0,
-            "pae": 0.0,
-            "pde": 0.0,
-        }
-    )
+    crop: MonomerCropSettings = MonomerCropSettings()
+    loss: DistillationLossConfig = DistillationLossConfig()
 
 
 @register_dataset_config("DisorderedPDBDataset")
 class DisorderedPDBConfig(DefaultDatasetConfigSection):
-    crop: CropSettings = CropSettings(
-        chain_crop=ChainCropSettings(enabled=True),
-    )
+    crop: ChainCroppedCropSettings = ChainCroppedCropSettings()
     sample_weights: SampleWeights = SampleWeights()
     disable_non_protein_diffusion_weights: bool = True
-    loss: LossConfig = LossConfig(
-        loss_weights={
-            "bond": 0.0,
-            "smooth_lddt": 4.0,
-            "mse": 4.0,
-            "distogram": 3e-2,
-            # These losses are zero for distillation sets
-            "experimentally_resolved": 0.0,
-            "plddt": 0.0,
-            "pae": 0.0,
-            "pde": 0.0,
-        }
-    )
+    loss: DistillationLossConfig = DistillationLossConfig()
 
 
 @register_dataset_config("ValidationPDBDataset")
 class ValidationPDBConfig(DefaultDatasetConfigSection):
-    crop: CropSettings = CropSettings(token_crop=TokenCropSettings(enabled=False))
-    msa: MSASettings = MSASettings(subsample_main=False)
-    template: TemplateSettings = TemplateSettings(take_top_k=True)
+    crop: ValidationCropSettings = ValidationCropSettings()
+    msa: InferenceMSASettings = InferenceMSASettings()
+    template: InferenceTemplateSettings = InferenceTemplateSettings()
 
 
 class TrainingDatasetSpec(DatasetSpec):
@@ -383,17 +279,9 @@ class InferenceDatasetConfigKwargs(BaseModel):
     """Class to hold msa, template, and pocket sampling kwargs for inference pipeline"""
 
     ccd_file_path: FilePathOrNone = None
-    msa: MSASettings = MSASettings(subsample_main=False)
-    template: TemplateSettings = TemplateSettings(take_top_k=True)
+    msa: InferenceMSASettings = InferenceMSASettings()
+    template: InferenceTemplateSettings = InferenceTemplateSettings()
     pocket_sampling: PocketSamplingSettings = PocketSamplingSettings()
-
-    @model_validator(mode="before")
-    @classmethod
-    def overlay_partial_settings_on_defaults(cls, data: Any) -> Any:
-        """Apply partial settings on top of the inference defaults above rather
-        than on the settings classes' own defaults, so that e.g.
-        `template: {n_templates: 2}` keeps `take_top_k=True`."""
-        return _overlay_on_field_defaults(cls, data)
 
 
 class InferenceJobConfig(BaseModel):

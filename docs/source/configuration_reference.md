@@ -4,11 +4,11 @@ The [`full_config.yml` file](https://github.com/aqlaboratory/openfold-3/blob/mai
 
 ## 1. Overview
 
-The configuration file is organized into several main sections. Each section corresponds to a specific Pydantic model class defined in the OpenFold3 codebase. When you provide a `runner.yml` file, it **overrides** the default settings defined in [`validator.py`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/entry_points/validator.py).
+The configuration file is organized into sections and subsections corresponding to Pydantic model classes defined in the OpenFold3 codebase. When you provide a `runner.yml` file, it applies on top of the default settings defined in [`validator.py`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/entry_points/validator.py).
 
 ## 2. Important Notes
 
-- **Selective Configuration**: Only specify the settings you want to override in your runner YAML file. All unspecified options will use their default values.
+- **Selective Configuration**: Only specify the settings you want to change. A config section that is a Pydantic model (a fixed set of keys) keeps the defaults of unspecified options. Any other value, including a list or a dict (open-ended keys), replaces the default as a whole. Currently, the only dict with a non-empty default is `max_seq_counts`.
 - **Default Cache Configuration**: Placing a `runner.yml` in `$OPENFOLD_CACHE` (or `~/.openfold3/runner.yml`) automatically sets it as the baseline configuration for all inference runs. This is merged with any explicitly passed `--runner-yaml` file.
 - **Command-line Priority**: Command-line arguments take precedence and will override any values specified in the YAML file.
 - **Reference Implementation**: The full configuration file serves as a reference - create your own simplified runner YAML based on your specific needs. See `examples/example_runner_yamls/` for common usage examples.
@@ -86,10 +86,10 @@ pl_trainer_args:
 
 Specifies model presets and custom architecture modifications.
 
-**Pydantic Model**: [`ModelUpdate`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/project_entry.py#L28)
+**Pydantic Model**: [`InferenceModelUpdate`/`TrainingModelUpdate`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/project_entry.py), subclasses of `ModelUpdate` with the mode's default presets
 
 **All Options**:
-- `presets` *(list[str])*: List of model presets to apply (default: `[]`)
+- `presets` *(list[str])*: List of model presets to apply (default: `[predict]` for inference, `[train]` for training). A `model_update` that leaves out `presets` keeps the default list; one that gives `presets` replaces it, so list `predict` (or `train`) along with any other presets
   - `predict`: Inference configuration (required for inference)
   - `low_mem`: Low memory mode for large structures
 - `custom` *(dict)*: Custom model configuration overrides (default: `{}`).
@@ -165,15 +165,15 @@ Configures MSA, template, and pocket sampling feature generation.
 
 **All Options**:
 - `ccd_file_path` *(FilePath | None)*: Path to Chemical Component Dictionary file, uses CCD from Biotite if null (default: `null`)
-- `msa` *(MSASettings)*: MSA processing settings (see below)
-- `template` *(TemplateSettings)*: Template processing settings (see below)
+- `msa` *(InferenceMSASettings)*: MSA processing settings (see below)
+- `template` *(InferenceTemplateSettings)*: Template processing settings (see below)
 - `pocket_sampling` *(PocketSamplingSettings)*: Pocket-guided ligand proposal sampling settings (see below)
 
 #### 3.7.1. MSA Settings (`msa`)
 
 Controls how MSAs are parsed and processed into features.
 
-**Pydantic Model**: [`MSASettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py#L32)
+**Pydantic Model**: [`InferenceMSASettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py), a subclass of `MSASettings` with the inference defaults
 
 **All Options**:
 - `max_rows_paired` *(int)*: Maximum rows for paired MSAs (default: `8191`)
@@ -183,7 +183,7 @@ Controls how MSAs are parsed and processed into features.
 - `min_chains_paired_partial` *(int)*: Minimum chains for partial pairing (default: `2`)
 - `pairing_mask_keys` *(list[str])*: Masks to apply during pairing (default: `["shared_by_two", "less_than_600"]`)
 - `moltypes` *(list[MoleculeType])*: Molecule types to process (default: `[0, 1]` for protein and RNA)
-- `max_seq_counts` *(dict)*: Max sequences per MSA file (default includes: uniref90_hits: 10000, uniprot_hits: 50000, etc.)
+- `max_seq_counts` *(dict[str, int])*: Max sequences to read from each MSA file, by file name (default includes: uniref90_hits: 10000, uniprot_hits: 50000, etc.). `.sto`/`.a3m` files not named here are not parsed. Setting it replaces the whole default, so list every MSA file to parse. A count of `0` reads no sequences from that file, including `.npz` files.
 - `msas_to_pair` *(list[str])*: MSA files to use for online pairing (default: `["uniprot_hits", "uniprot"]`)
 - `aln_order` *(list)*: Order to vertically concatenate MSA files (default includes: uniref90_hits, bfd_uniclust_hits, etc.)
 - `paired_msa_order` *(list)*: Order to vertically concatenrate pre-paired MSAs (default: `["colabfold_paired"]`)
@@ -201,7 +201,7 @@ dataset_config_kwargs:
 
 Controls template structure processing.
 
-**Pydantic Model**: [`TemplateSettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py#L113)
+**Pydantic Model**: [`InferenceTemplateSettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py), a subclass of `TemplateSettings` with the inference defaults
 
 **All Options**:
 - `n_templates` *(int)*: Number of templates to use (default: `4`)

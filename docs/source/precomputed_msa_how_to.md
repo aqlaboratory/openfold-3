@@ -332,7 +332,7 @@ Pre-paired MSAs follow the same conventions as main MSAs: each file starts with 
 (5-modifying-msa-settings-for-custom-precomputed-msas)=
 ## 5. Modifying MSA Settings for Custom Precomputed MSAs
 
-In the inference pipeline, we use the [`MSASettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py#L32) class to control MSA processing and featurization. You can update it using the dataset_config_kwargs section in the `runner.yml`. Updates to `MSASettings` via the `runner.yml` **overwrite the corresponding default fields**. The MSASettings do **not** need to be updated when using OF3-style protein MSAs.
+In the inference pipeline, we use the [`MSASettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py#L32) class to control MSA processing and featurization. You can update it using the dataset_config_kwargs section in the `runner.yml`. Updates to `MSASettings` via the `runner.yml` **overwrite the corresponding default fields**; in particular, `max_seq_counts` replaces the whole default dictionary, so list every MSA file to be parsed. The MSASettings do **not** need to be updated when using OF3-style protein MSAs.
 
 For our running example of 3 chains with alignments stored under `uniprot_hits`, `mgnify_hits` and `custom_database_hits` files, an `MSASettings` update via the `runner.yml` could look like this (refer to the {ref}`main inference document <33-customized-inference-settings-using-runneryml>` for more details):
 

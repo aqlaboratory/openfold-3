@@ -45,6 +45,18 @@ class ModelUpdate(BaseModel):
         return v
 
 
+# Subclasses rather than `ModelUpdate(presets=[...])` instances, so that a
+# partial `model_update` (e.g. only `custom`) in a config keeps the preset.
+
+
+class InferenceModelUpdate(ModelUpdate):
+    presets: list[str] = ["predict"]
+
+
+class TrainingModelUpdate(ModelUpdate):
+    presets: list[str] = ["train"]
+
+
 @dataclass
 class OF3ProjectEntry:
     name = "of3_all_atom"

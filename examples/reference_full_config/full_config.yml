@@ -84,7 +84,7 @@ dataset_config_kwargs:
     moltypes:
       - 0
       - 1
-    max_seq_counts:
+    max_seq_counts: # replaces the whole default: list every MSA file to parse
       uniref90_hits: 10000
       uniprot_hits: 50000
       bfd_uniclust_hits: 10000000
