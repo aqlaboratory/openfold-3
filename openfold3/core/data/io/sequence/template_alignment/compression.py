@@ -49,7 +49,7 @@ def zstd_available() -> bool:
 def _zstd() -> ModuleType:
     if not zstd_available():
         raise AlignmentReadError(AlignmentErrorReason.ZSTD_UNAVAILABLE, _UNAVAILABLE)
-    from compression import zstd
+    from compression import zstd  # novermin: guarded by zstd_available()
 
     return zstd
 
@@ -91,7 +91,7 @@ def stream_errors() -> tuple[type[Exception], ...]:
     truncated (``EOFError``) data."""
     if not zstd_available():
         return (EOFError,)
-    from compression import zstd
+    from compression import zstd  # novermin: guarded by zstd_available()
 
     return (zstd.ZstdError, EOFError)
 

@@ -148,7 +148,7 @@ class Built:
 
 @pytest.fixture(scope="module")
 def built(tmp_path_factory):
-    from compression import zstd
+    from compression import zstd  # novermin: guarded by the importorskip above
 
     out = {}
     for name, make in CASES.items():

@@ -171,7 +171,7 @@ def render_sto(
 
 def _write(path: Path, data: bytes, zst: bool) -> Path:
     if zst:
-        from compression import zstd
+        from compression import zstd  # novermin: callers guard on zstd_available()
 
         data = zstd.compress(data)
     path = Path(path)

@@ -78,7 +78,7 @@ class CCDLike(Protocol):
 def _zstd() -> ModuleType:
     # Imported lazily: compression.zstd is in the standard library from Python 3.14
     try:
-        from compression import zstd
+        from compression import zstd  # novermin: guarded by the except below
     except ImportError as e:
         raise ImportError(
             "Reading or writing a CCD SQLite requires Python >= 3.14 "
