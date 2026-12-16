@@ -20,6 +20,7 @@ import os
 import pickle
 import warnings
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -143,10 +144,12 @@ def test_meta_mismatch(tmp_path, meta, message):
     assert "convert_template_alignments.py" in str(e.value)
 
 
-def test_check_requires_zstd(store, monkeypatch):
+def test_check_requires_zstd(store):
     path, _ = store
-    monkeypatch.setattr(sqlite_chunks, "zstd_available", lambda: False)
-    with pytest.raises(AlignmentReadError, match="Python >= 3.14") as e:
+    with (
+        patch.object(sqlite_chunks, "zstd_available", lambda: False),
+        pytest.raises(AlignmentReadError, match="Python >= 3.14") as e,
+    ):
         check_alignment_store(path)
     assert e.value.reason is AlignmentErrorReason.ZSTD_UNAVAILABLE
 

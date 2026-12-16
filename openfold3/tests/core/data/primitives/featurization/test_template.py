@@ -16,6 +16,7 @@
 masking and the regression fixtures of the base commit."""
 
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -156,7 +157,7 @@ def test_empty_slot_keeps_later_slot_indices():
         np.testing.assert_array_equal(features[name][2], alone[name][2])
 
 
-def test_failing_slot_writes_nothing(monkeypatch):
+def test_failing_slot_writes_nothing():
     """A slot whose features fail leaves its row empty and no stale values."""
     slots = [
         _slice(_chain(["ALA"] * 6), list(range(6))),
@@ -172,8 +173,8 @@ def test_failing_slot_writes_nothing(monkeypatch):
             raise RuntimeError("bad slot")
         return real(atom_array, letter_table)
 
-    monkeypatch.setattr(fz, "gather_template_residue_features", gather)
-    features = _features({"A": slots}, sample_id="1abc")
+    with patch.object(fz, "gather_template_residue_features", gather):
+        features = _features({"A": slots}, sample_id="1abc")
 
     assert (features["template_restype"][1] == GAP).all()
     assert features["template_frame_atom_coords"][1].abs().sum() == 0
