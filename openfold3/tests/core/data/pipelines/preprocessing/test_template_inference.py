@@ -54,7 +54,7 @@ from openfold3.core.data.primitives.sequence.template_hit_filter import (
 )
 from openfold3.core.data.resources.residues import RESTYPE_INDEX_3
 from openfold3.projects.of3_all_atom.config.dataset_config_components import (
-    TemplateSettings,
+    InferenceTemplateSettings,
 )
 from openfold3.projects.of3_all_atom.config.dataset_configs import InferenceJobConfig
 from openfold3.projects.of3_all_atom.config.inference_query_format import (
@@ -71,7 +71,11 @@ from openfold3.tests.utils.template_helpers import (
 
 GAP = RESTYPE_INDEX_3["GAP"]
 MMCIFS = Path(openfold3.__file__).parent / "tests" / "test_data" / "mmcifs"
-TEMPLATE = TemplateSettings(take_top_k=True, max_release_date=date(2021, 9, 30))
+# InferenceJobConfig.template is typed as the inference subclass, so a plain
+# TemplateSettings instance is rejected even when its values are the same
+TEMPLATE = InferenceTemplateSettings(
+    take_top_k=True, max_release_date=date(2021, 9, 30)
+)
 
 
 @pytest.fixture
