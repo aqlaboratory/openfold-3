@@ -89,6 +89,12 @@ jobs:
           file: docker/Dockerfile.pixi
           target: test
           push: true
+          # Also load the image into this runner's Docker. The docker-container
+          # builder that setup-buildx creates keeps its results to itself, so
+          # without this `docker run` downloaded the whole image (a ~7.5 GB
+          # environment layer) back from GHCR right after building it here --
+          # a second pull per job that GHCR began rejecting with 429s.
+          load: true
           build-args: |
             PIXI_ENV=${{ inputs.pixi_env }}
             BASE_IMAGE=${{ inputs.base_image }}
@@ -107,17 +113,15 @@ jobs:
           cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-pixi-${{ inputs.pixi_env }}-${{ hashFiles('pixi.lock') }}
           cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-pixi-${{ inputs.pixi_env }}-${{ hashFiles('pixi.lock') }},mode=max
 
-      # Run the image by the digest this job just built, not by tag. Under
-      # pull_request_target github.sha is the base branch's commit, so every open
-      # PR against the same main commit pushes to one shared tag; pulling that tag
-      # back gave whichever PR pushed last. A PR whose lockfile adds a package then
-      # ran its tests in another PR's environment and failed with
-      # "No module named 'upath'".
+      # Run the image this job just built and loaded into the local Docker.
+      # The tag names this PR's head commit (not github.sha, which under
+      # pull_request_target is the base branch's commit and is shared by every
+      # open PR), and each job gets a fresh runner, so it can only be this build.
       - name: Run unit tests
         run: |
           docker run \
             -v ${{ github.workspace }}:/opt/openfold3 \
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }} \
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:test-pixi-${{ inputs.pixi_env }}-${{ github.event.pull_request.head.sha || github.sha }} \
             pytest openfold3/tests -vvv -n auto --cov=openfold3 --cov-report=xml --cov-report=term
 
       - name: Debug - List files and find coverage
