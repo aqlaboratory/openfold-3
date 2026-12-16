@@ -27,7 +27,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import Literal, Protocol
 
@@ -40,7 +40,7 @@ READER_VERSION = 1
 EMPTY_ALIGNMENT_MARKER = "EMPTY_TEMPLATE_OK"
 
 
-class AlignmentErrorReason(str, Enum):
+class AlignmentErrorReason(StrEnum):
     """Why an alignment, or one of its rows, could not be read."""
 
     # File-level, raised as AlignmentReadError

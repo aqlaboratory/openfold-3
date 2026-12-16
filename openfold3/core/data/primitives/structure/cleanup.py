@@ -570,7 +570,7 @@ def get_res_atoms_in_ccd_mask(
     return mask
 
 
-def check_ligand_atoms_in_ccd(atom_array: AtomArray[Any], ccd: CIFFile) -> None:
+def check_ligand_atoms_in_ccd(atom_array: AtomArray[Any], ccd: CCDLike) -> None:
     """Raises if a ligand has atoms that are not in the CCD entry of its residue name.
 
     Ligands are matched to the CCD by residue name only. `remove_non_CCD_atoms` then

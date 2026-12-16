@@ -47,8 +47,8 @@ import sqlite3
 import struct
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from enum import Enum
+from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -102,7 +102,7 @@ _DEFECT_CODES = {
 _DEFECTS = {code: defect for defect, code in _DEFECT_CODES.items()}
 
 
-class EntryStatus(str, Enum):
+class EntryStatus(StrEnum):
     OK = "OK"
     EMPTY_OK = "EMPTY_OK"
     EMPTY_UNMARKED = "EMPTY_UNMARKED"
@@ -278,7 +278,7 @@ def write_alignment_store(
         "format": STORE_FORMAT,
         "format_version": STORE_FORMAT_VERSION,
         "reader_version": READER_VERSION,
-        "build_date": datetime.now(timezone.utc).date().isoformat(),
+        "build_date": datetime.now(UTC).date().isoformat(),
         "source_root": str(source_root),
     }
 

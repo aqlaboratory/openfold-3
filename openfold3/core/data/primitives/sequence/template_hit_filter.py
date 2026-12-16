@@ -32,7 +32,7 @@ import re
 import sqlite3
 from collections.abc import Callable
 from datetime import date
-from enum import Enum, IntEnum
+from enum import IntEnum, StrEnum
 from pathlib import Path
 from typing import cast
 
@@ -67,7 +67,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
-class RejectReason(str, Enum):
+class RejectReason(StrEnum):
     """Why a hit row was rejected, as stored in ``RepScanState.evals``.
 
     Listed in the order the stages check them. Every row is rejected for the first
