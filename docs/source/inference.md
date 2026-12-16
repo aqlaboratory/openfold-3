@@ -387,7 +387,7 @@ dataset_config_kwargs:
 (inference-cif-direct-templates)=
 #### 🧬 CIF Direct Template Mode
 
-OpenFold3 supports providing template structures directly as CIF files without requiring pre-computed template alignments. Without `template_cif_chain_ids` (automatic mode), the system:
+OpenFold3 supports providing template structures directly as CIF files, including gzip-compressed `.cif.gz` files, without requiring pre-computed template alignments. Compressed CIF files can be supplied directly; manual decompression is not required. Without `template_cif_chain_ids` (automatic mode), the system:
 1. Parses each provided CIF file
 2. Extracts all protein chains and their sequences
 3. Aligns each chain to your query sequence with Kalign

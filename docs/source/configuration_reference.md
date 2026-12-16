@@ -342,6 +342,7 @@ Configures how the template inputs of an inference run are prepared before predi
 - `fetch_missing_structures` *(bool)*: Download template structures that are not available locally from RCSB; requires internet access (default: `true`)
 - `preparse_structures` *(bool)*: Keep each downloaded structure file and also write its used chains as structure arrays under the output directory (default: `true`)
 - `n_processes` *(int)*: Number of preparation processes (default: `1`)
+- `worker_pool` *(str)*: Run the `n_processes` workers as separate processes (`process`) or as threads in the calling process (`thread`); threads start faster and are easier to debug, processes run in parallel (default: `process`)
 - `chunksize` *(int)*: Tasks per worker in multiprocessing (default: `1`)
 - `preprocess_timeout` *(int)*: Maximum time in seconds for preparing the templates of one template alignment; a preparation that runs out of time keeps the templates found so far (default: `300`)
 - `max_prepare_resolves` *(int)*: Maximum number of template structures parsed from structure files or downloaded per template alignment. It is not a limit on alignment rows (default: `200`)
