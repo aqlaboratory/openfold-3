@@ -39,7 +39,6 @@ Run with:
 """
 
 import logging
-import textwrap
 from pathlib import Path
 
 import pytest
@@ -102,7 +101,7 @@ POCKET_SAMPLING_ON_COM_MAX_ANGSTROM = 5.0
 POCKET_SAMPLING_OFF_COM_MIN_ANGSTROM = 10.0
 
 
-def _run(*, extra_yaml: str, out_dir: Path) -> list[Path]:
+def _run(*, pocket_sampling: bool, out_dir: Path) -> list[Path]:
     """Run one condition and return its predicted sample cifs, in sample order."""
     query_set = InferenceQuerySet.from_json(POCKET_QUERY_JSON)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -112,7 +111,9 @@ def _run(*, extra_yaml: str, out_dir: Path) -> list[Path]:
         use_msa_server=USE_MSA_SERVER,
         use_templates=USE_TEMPLATES,
         num_diffusion_samples=NUM_DIFFUSION_SAMPLES,
-        extra_yaml=extra_yaml,
+        extra_runner_args={
+            "dataset_config_kwargs": {"pocket_sampling": {"enabled": pocket_sampling}}
+        },
     )
     return predicted_structure_cifs(out_dir, QUERY_NAME)
 
@@ -145,22 +146,8 @@ def test_pocket_constraint_localizes_ligand(tmp_path):
     """
     ref = Structure.from_cif(REF_CIF)
 
-    def _make_pocket_sampling_yaml(enabled: bool) -> str:
-        return textwrap.dedent(
-            f"""\
-            dataset_config_kwargs:
-              pocket_sampling:
-                enabled: {enabled}
-            """
-        )
-
-    on_cifs = _run(
-        extra_yaml=_make_pocket_sampling_yaml(enabled=True), out_dir=(tmp_path / "on")
-    )
-    off_cifs = _run(
-        extra_yaml=_make_pocket_sampling_yaml(enabled=False),
-        out_dir=(tmp_path / "off"),
-    )
+    on_cifs = _run(pocket_sampling=True, out_dir=tmp_path / "on")
+    off_cifs = _run(pocket_sampling=False, out_dir=tmp_path / "off")
 
     on_com = _best_of_n_com(on_cifs, ref=ref)
     off_com = _best_of_n_com(off_cifs, ref=ref)
