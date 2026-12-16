@@ -21,6 +21,7 @@ the selected candidates and from what the scan state stores per row.
 import logging
 from datetime import date
 from typing import NamedTuple
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -177,7 +178,7 @@ def _summary(candidates) -> list:
 
 
 @pytest.fixture
-def mapped(monkeypatch):
+def mapped():
     """The PDB IDs of the rows the filter maps, in call order."""
     calls = []
     real = thf.query_to_hit_mapping
@@ -186,8 +187,8 @@ def mapped(monkeypatch):
         calls.append(hit.pdb_id)
         return real(aligned, hit, structure_sequence)
 
-    monkeypatch.setattr(thf, "query_to_hit_mapping", spy)
-    return calls
+    with patch.object(thf, "query_to_hit_mapping", spy):
+        yield calls
 
 
 # ---------------------------------------------------------------------------
@@ -554,8 +555,8 @@ def test_state_checks_the_query_row_against_the_chain(query_sequence, ok):
             _state(rows, QueryRow("q", QUERY, 20), query_sequence)
 
 
-def test_state_without_query_row_learns_the_length_from_the_rows(monkeypatch):
-    monkeypatch.setattr(thf, "INITIAL_ROWS", 2)
+@patch.object(thf, "INITIAL_ROWS", 2)
+def test_state_without_query_row_learns_the_length_from_the_rows():
     rows = _rows(*((f"{k}abc_A/1-20", SEQ_1) for k in range(1, 4)))
     state = _state(rows, None, QUERY.lower(), n_match_columns=20)
     assert state.query_sequence == QUERY
@@ -571,7 +572,7 @@ def test_state_without_query_row_learns_the_length_from_the_rows(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_unexpected_row_error_rejects_only_that_row(monkeypatch, caplog):
+def test_unexpected_row_error_rejects_only_that_row(caplog):
     letters = [SEQ_1, SEQ_2, SEQ_OTHER]
     rows = _rows(*((f"{k + 1}abc_A/1-20", s) for k, s in enumerate(letters)))
     records = [make_metadata(f"{k + 1}abc", "A", "A", s) for k, s in enumerate(letters)]
@@ -584,9 +585,11 @@ def test_unexpected_row_error_rejects_only_that_row(monkeypatch, caplog):
             raise RuntimeError("boom")
         return real(aligned, hit, structure_sequence)
 
-    monkeypatch.setattr(thf, "query_to_hit_mapping", explode)
     filt = _filter()
-    with caplog.at_level(logging.ERROR, logger=thf.__name__):
+    with (
+        patch.object(thf, "query_to_hit_mapping", explode),
+        caplog.at_level(logging.ERROR, logger=thf.__name__),
+    ):
         run = _run(rows, records, filt=filt)
         run = _run(rows, records, filt=filt, state=run.state, reader=run.reader)
     assert run.kept == [3]
@@ -603,8 +606,8 @@ def test_unexpected_row_error_rejects_only_that_row(monkeypatch, caplog):
 # ---------------------------------------------------------------------------
 
 
-def test_reading_and_mapping_stop_at_max_hits(mapped, monkeypatch):
-    monkeypatch.setattr(thf, "INITIAL_ROWS", 1)
+@patch.object(thf, "INITIAL_ROWS", 1)
+def test_reading_and_mapping_stop_at_max_hits(mapped):
     letters = [SEQ_1, SEQ_2, SEQ_OTHER, SEQ_1[::-1], SEQ_2[::-1], SEQ_OTHER[::-1]]
     rows = _rows(*((f"{k + 1}abc_A/1-20", s) for k, s in enumerate(letters)))
     records = [make_metadata(f"{k + 1}abc", "A", "A", s) for k, s in enumerate(letters)]
@@ -694,9 +697,9 @@ def test_mixed_case_outcomes():
     }
 
 
-def test_select_calls_on_one_state_equal_fresh_calls(monkeypatch):
+@patch.object(thf, "INITIAL_ROWS", 2)
+def test_select_calls_on_one_state_equal_fresh_calls():
     """Evaluations kept in a state do not depend on the cutoff or max_hits."""
-    monkeypatch.setattr(thf, "INITIAL_ROWS", 2)
     rows, index = _mixed_case()
     queries = [(c, k) for c in _MIXED_KEPT for k in (1, 4, 20)]
     for seed in range(5):
@@ -711,8 +714,8 @@ def test_select_calls_on_one_state_equal_fresh_calls(monkeypatch):
             assert [c.row_index for c in shared] == _MIXED_KEPT[cutoff][:max_hits]
 
 
-def test_smaller_max_hits_gives_a_prefix(monkeypatch):
-    monkeypatch.setattr(thf, "INITIAL_ROWS", 2)
+@patch.object(thf, "INITIAL_ROWS", 2)
+def test_smaller_max_hits_gives_a_prefix():
     rows, index = _mixed_case()
     filt = _filter()
     for cutoff in _MIXED_KEPT:
@@ -743,8 +746,8 @@ def _expected_nbytes(state) -> int:
     return held + evals
 
 
-def test_rejected_and_mapped_rows_hold_no_row_bytes(monkeypatch):
-    monkeypatch.setattr(thf, "INITIAL_ROWS", 4)
+@patch.object(thf, "INITIAL_ROWS", 4)
+def test_rejected_and_mapped_rows_hold_no_row_bytes():
     rows, index = _mixed_case()
     filt = _filter()
     reader = in_memory_reader(rows, QUERY)
@@ -764,8 +767,8 @@ def test_rejected_and_mapped_rows_hold_no_row_bytes(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_select_from_a_stockholm_file(tmp_path, monkeypatch):
-    monkeypatch.setattr(thf, "INITIAL_ROWS", 1)
+@patch.object(thf, "INITIAL_ROWS", 1)
+def test_select_from_a_stockholm_file(tmp_path):
     fixture_rows = [FixtureRow("query", QUERY, "", gs_name="query/1-20")]
     fixture_rows += [
         FixtureRow(name, aligned, description)

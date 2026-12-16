@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from unittest.mock import patch
+
 import biotite.structure as struc
 import numpy as np
 
@@ -42,19 +44,19 @@ def test_chain_without_bonds_gives_an_empty_bond_list():
     assert bonds.get_bond_count() == 0
 
 
-def test_unknown_link_type_gives_no_inter_residue_bond(monkeypatch):
+def test_unknown_link_type_gives_no_inter_residue_bond():
     backbone = ["N", "CA", "C", "O"]
     original = patches.link_type
-    monkeypatch.setattr(
+    with patch.object(
         patches, "link_type", lambda name: None if name == "XXX" else original(name)
-    )
-    known = _chain([("ALA", backbone), ("ALA", backbone)])
-    unknown = _chain([("ALA", backbone), ("XXX", backbone)])
-    inter = patches._connect_inter_residue(
-        known, struc.get_residue_starts(known, add_exclusive_stop=True)
-    )
-    assert inter.as_array()[:, :2].tolist() == [[2, 4]]  # C of ALA 1 to N of ALA 2
-    inter = patches._connect_inter_residue(
-        unknown, struc.get_residue_starts(unknown, add_exclusive_stop=True)
-    )
-    assert inter.get_bond_count() == 0
+    ):
+        known = _chain([("ALA", backbone), ("ALA", backbone)])
+        unknown = _chain([("ALA", backbone), ("XXX", backbone)])
+        inter = patches._connect_inter_residue(
+            known, struc.get_residue_starts(known, add_exclusive_stop=True)
+        )
+        assert inter.as_array()[:, :2].tolist() == [[2, 4]]  # C of ALA 1 to N of ALA 2
+        inter = patches._connect_inter_residue(
+            unknown, struc.get_residue_starts(unknown, add_exclusive_stop=True)
+        )
+        assert inter.get_bond_count() == 0

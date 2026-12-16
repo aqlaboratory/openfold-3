@@ -21,6 +21,7 @@ import os
 import pickle
 from datetime import date
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -335,17 +336,17 @@ def _run_queries(provider, queries):
     ]
 
 
-def test_caches_on_and_off_give_the_same_candidates(reps, monkeypatch):
+@patch.object(thf, "INITIAL_ROWS", 4)
+def test_caches_on_and_off_give_the_same_candidates(reps):
     """Cached scan states, extended or scanned again from scratch for a later query
     that needs more rows, give the results of an uncached provider."""
     root, metadata_path, _ = reps
-    monkeypatch.setattr(thf, "INITIAL_ROWS", 4)
     order = [QUERIES[i] for i in np.random.default_rng(0).permutation(len(QUERIES))]
     order = order + order[::-1]
     on = _run_queries(_provider(root, metadata_path), order)
-    monkeypatch.setattr(tc, "REP_CACHE_MAX_ENTRIES", 0)
-    off_provider = _provider(root, metadata_path)
-    off = _run_queries(off_provider, order)
+    with patch.object(tc, "REP_CACHE_MAX_ENTRIES", 0):
+        off_provider = _provider(root, metadata_path)
+        off = _run_queries(off_provider, order)
     assert not off_provider._rep_states
     assert on == off
 

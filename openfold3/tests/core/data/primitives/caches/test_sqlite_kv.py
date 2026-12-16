@@ -57,7 +57,7 @@ def test_get_and_has(tmp_path):
     assert db.has("a") and db.has("b") and not db.has("c")
 
 
-def test_connection_settings(tmp_path, monkeypatch):
+def test_connection_settings(tmp_path):
     path = tmp_path / "kv.sqlite"
     write_sqlite_kv(path, [("a", b"1")])
     uris = []
@@ -67,10 +67,10 @@ def test_connection_settings(tmp_path, monkeypatch):
         uris.append(database)
         return connect(database, *args, **kwargs)
 
-    monkeypatch.setattr(sqlite_kv.sqlite3, "connect", spy)
-    db = ReadOnlySQLite(path)
-    db.get("a")
-    db.get("a")
+    with patch.object(sqlite_kv.sqlite3, "connect", spy):
+        db = ReadOnlySQLite(path)
+        db.get("a")
+        db.get("a")
     assert uris == [f"file:{quote(os.path.realpath(path))}?mode=ro&immutable=1"]
 
     conn = db._connection()

@@ -20,6 +20,7 @@ import os
 import pickle
 import warnings
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -127,7 +128,7 @@ class TestLazinessAndCache:
         ccd["ALA"]
         assert _connection_key(template_ccd_sqlite) in sqlite_kv._CONNECTIONS
 
-    def test_repeated_access_reads_once(self, template_ccd_sqlite, monkeypatch):
+    def test_repeated_access_reads_once(self, template_ccd_sqlite):
         keys = []
         original = ReadOnlySQLite.get
 
@@ -135,12 +136,12 @@ class TestLazinessAndCache:
             keys.append(key)
             return original(db, key)
 
-        monkeypatch.setattr(ReadOnlySQLite, "get", get)
-        ccd = SQLiteCCD(template_ccd_sqlite)
-        first = ccd["MSE"]
-        for _ in range(5):
-            assert ccd["MSE"] is first
-            ccd["MSE"]["chem_comp_atom"]
+        with patch.object(ReadOnlySQLite, "get", get):
+            ccd = SQLiteCCD(template_ccd_sqlite)
+            first = ccd["MSE"]
+            for _ in range(5):
+                assert ccd["MSE"] is first
+                ccd["MSE"]["chem_comp_atom"]
         assert keys == ["c/MSE"]
 
 

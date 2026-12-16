@@ -304,7 +304,7 @@ def test_stride_reader_falls_back_only_when_irregular(built, case, falls_back):
         assert (reader._prefix is not None) is falls_back
 
 
-def test_fallback_mid_stream(built, monkeypatch):
+def test_fallback_mid_stream(built):
     original = sto_stride_module.StrideParse._read_rows
     calls = {"n": 0}
 
@@ -314,9 +314,9 @@ def test_fallback_mid_stream(built, monkeypatch):
             raise sto_stride_module._Irregular
         return original(self, r0, r1)
 
-    monkeypatch.setattr(sto_stride_module.StrideParse, "_read_rows", flaky)
-    b = built["hmmalign"]
-    ref = _reference(b)
-    # The first 3 rows by the fixed stride, the rest by the prefix parse
-    _assert_conforms(_run(b.sto, _open, "read_1"), ref)
+    with mock.patch.object(sto_stride_module.StrideParse, "_read_rows", flaky):
+        b = built["hmmalign"]
+        ref = _reference(b)
+        # The first 3 rows by the fixed stride, the rest by the prefix parse
+        _assert_conforms(_run(b.sto, _open, "read_1"), ref)
     assert calls["n"] == 4

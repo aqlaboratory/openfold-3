@@ -14,6 +14,8 @@
 
 """zstd handling of template alignments, through the readers of both formats."""
 
+from unittest.mock import patch
+
 import pytest
 
 from openfold3.core.data.io.sequence.template_alignment import (
@@ -74,8 +76,8 @@ def test_truncated_file(tmp_path, name):
 
 
 @pytest.mark.parametrize("name", NAMES)
-def test_zstd_unavailable(tmp_path, name, monkeypatch):
+def test_zstd_unavailable(tmp_path, name):
     # As on Python < 3.14
     path = _write_zst(tmp_path / name)
-    monkeypatch.setattr(compression, "zstd_available", lambda: False)
-    assert _read_error(path) == AlignmentErrorReason.ZSTD_UNAVAILABLE
+    with patch.object(compression, "zstd_available", lambda: False):
+        assert _read_error(path) == AlignmentErrorReason.ZSTD_UNAVAILABLE

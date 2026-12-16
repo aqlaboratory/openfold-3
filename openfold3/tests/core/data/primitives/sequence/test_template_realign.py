@@ -18,6 +18,7 @@ Expected pairs are hand cases whose Kalign alignments were checked by running Ka
 """
 
 from datetime import date
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -54,7 +55,7 @@ STRUCTURE_SHORTER = "MKSVLEGRWTP"
 
 
 @pytest.fixture
-def kalign_calls(monkeypatch):
+def kalign_calls():
     """Records the sequences of every Kalign call of the realignment, then runs
     Kalign."""
     calls = []
@@ -64,8 +65,8 @@ def kalign_calls(monkeypatch):
         calls.append(list(sequences))
         return real(sequences)
 
-    monkeypatch.setattr(template_realign, "run_kalign", spy)
-    return calls
+    with patch.object(template_realign, "run_kalign", spy):
+        yield calls
 
 
 def _hit(start=1, end=12, full_length=12):
@@ -122,22 +123,22 @@ def test_realign_pairs_every_column_whatever_the_letters():
         pytest.param(["AB", "C-"], id="structure_residues_lost"),
     ],
 )
-def test_realign_rejects_unusable_kalign_results(monkeypatch, kalign_result):
-    monkeypatch.setattr(
-        template_realign, "run_kalign", lambda seqs, **kw: kalign_result
-    )
-
-    with pytest.raises(TemplateMappingError):
+def test_realign_rejects_unusable_kalign_results(kalign_result):
+    with (
+        patch.object(template_realign, "run_kalign", lambda seqs, **kw: kalign_result),
+        pytest.raises(TemplateMappingError),
+    ):
         realign_hit_to_structure(b"AB", b"CD")
 
 
-def test_realign_turns_a_kalign_failure_into_a_mapping_error(monkeypatch):
+def test_realign_turns_a_kalign_failure_into_a_mapping_error():
     def fail(sequences, **kwargs):
         raise RuntimeError("kalign crashed")
 
-    monkeypatch.setattr(template_realign, "run_kalign", fail)
-
-    with pytest.raises(TemplateMappingError, match="kalign crashed"):
+    with (
+        patch.object(template_realign, "run_kalign", fail),
+        pytest.raises(TemplateMappingError, match="kalign crashed"),
+    ):
         realign_hit_to_structure(b"MKSV", b"MKSAV")
 
 
@@ -241,7 +242,7 @@ def test_realigned_row_is_selected(structure, pairs, dedup_key):
     assert state.evals[0].dedup_key == dedup_key
 
 
-def test_kalign_failure_rejects_the_row_and_the_walk_continues(monkeypatch):
+def test_kalign_failure_rejects_the_row_and_the_walk_continues():
     real = template_realign.run_kalign
 
     def fail_on_shorter(sequences, **kwargs):
@@ -249,8 +250,8 @@ def test_kalign_failure_rejects_the_row_and_the_walk_continues(monkeypatch):
             raise RuntimeError("kalign crashed")
         return real(sequences, **kwargs)
 
-    monkeypatch.setattr(template_realign, "run_kalign", fail_on_shorter)
-    result, state = _select([STRUCTURE_SHORTER, STRUCTURE_LONGER])
+    with patch.object(template_realign, "run_kalign", fail_on_shorter):
+        result, state = _select([STRUCTURE_SHORTER, STRUCTURE_LONGER])
 
     assert [c.row_index for c in result] == [2]
     assert state.evals[0] is RejectReason.MAPPING_ERROR

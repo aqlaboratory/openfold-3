@@ -15,6 +15,7 @@
 """Stockholm template alignment reader: format and contract cases."""
 
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -269,7 +270,7 @@ def test_dispatch(tmp_path):
         assert _open_error(_source(path)) == AlignmentErrorReason.UNSUPPORTED_SUFFIX
 
 
-def test_small_file_path(tmp_path, monkeypatch):
+def test_small_file_path(tmp_path):
     rows = synthetic_alignment(3000, n_match=60, seed=17)
     source = _write_text(tmp_path / "a.sto", _sto(rows, block_width=30))
     for threshold, kind in [
@@ -277,8 +278,10 @@ def test_small_file_path(tmp_path, monkeypatch):
         (source.size + 1, sto_stride_module._MemoryBytes),
         (source.size, sto_stride_module._FileBytes),
     ]:
-        monkeypatch.setattr(sto_stride_module, "WHOLE_FILE_BELOW_BYTES", threshold)
-        with open_alignment_reader(source, settings=INFERENCE) as reader:
+        with (
+            patch.object(sto_stride_module, "WHOLE_FILE_BELOW_BYTES", threshold),
+            open_alignment_reader(source, settings=INFERENCE) as reader,
+        ):
             assert isinstance(reader._src, kind)
             got = read_all_rows(reader, 50)
             assert reader._prefix is None

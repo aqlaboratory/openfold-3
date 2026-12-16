@@ -181,8 +181,8 @@ def _kill_this_process(alignment_root, filename, key):
     signal.raise_signal(signal.SIGKILL)
 
 
-def test_dead_worker_fails_the_conversion(tmp_path, alignment_root, monkeypatch):
-    monkeypatch.setattr(script, "encode_store_entry_from_root", _kill_this_process)
+@patch.object(script, "encode_store_entry_from_root", _kill_this_process)
+def test_dead_worker_fails_the_conversion(tmp_path, alignment_root):
     out = tmp_path / "store.sqlite"
     results = []
     thread = threading.Thread(
