@@ -11,13 +11,22 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests for DatasetCache LMDB construction and env lifecycle."""
+"""Tests for DatasetCache LMDB construction and env lifecycle, and for the cache
+fields the data pipeline no longer reads."""
+
+import json
+import pickle
 
 import lmdb
 import pytest
 
-from openfold3.core.data.io.dataset_cache import read_datacache
-from openfold3.core.data.primitives.caches.lmdb import LMDBDict, LMDBEnv
+from openfold3.core.data.io.dataset_cache import read_datacache, write_datacache_to_json
+from openfold3.core.data.primitives.caches.format import ClusteredDatasetCache
+from openfold3.core.data.primitives.caches.lmdb import (
+    LMDBDict,
+    LMDBEnv,
+    convert_datacache_to_lmdb,
+)
 
 
 class TestDatasetCacheFromLMDB:
@@ -88,3 +97,71 @@ class TestDatasetCacheFromLMDB:
         """Accessing a non-existent key should raise KeyError."""
         with pytest.raises(KeyError):
             getattr(lmdb_cache, field)["nonexistent"]
+
+
+def _legacy_cache_json() -> dict:
+    """A cache as an older version of the format wrote it: with ``template_ids``."""
+    return {
+        "_type": "ClusteredDatasetCache",
+        "name": "legacy-cache",
+        "structure_data": {
+            "1abc": {
+                "release_date": "2020-01-01",
+                "resolution": 2.0,
+                "chains": {
+                    "1": {
+                        "label_asym_id": "A",
+                        "auth_asym_id": "A",
+                        "entity_id": 1,
+                        "molecule_type": "PROTEIN",
+                        "reference_mol_id": None,
+                        "alignment_representative_id": None,
+                        "template_ids": ["2def_B"],
+                        "cluster_id": "prot-0",
+                        "cluster_size": 1,
+                    }
+                },
+                "interfaces": {"1_2": {"cluster_id": "int-0", "cluster_size": 1}},
+            }
+        },
+        "reference_molecule_data": {},
+    }
+
+
+def test_template_ids_of_an_old_cache_are_not_written_to_json(tmp_path):
+    """An old cache still loads with its template_ids; rewriting it drops them."""
+    file = tmp_path / "legacy.json"
+    file.write_text(json.dumps(_legacy_cache_json()))
+    cache = ClusteredDatasetCache.from_json(file)
+    assert cache.structure_data["1abc"].chains["1"].template_ids == ["2def_B"]
+    out = tmp_path / "rewritten.json"
+
+    write_datacache_to_json(cache, out)
+
+    written_chain = json.loads(out.read_text())["structure_data"]["1abc"]["chains"]["1"]
+    assert "template_ids" not in written_chain
+    assert written_chain["cluster_id"] == "prot-0"
+    reread = ClusteredDatasetCache.from_json(out)
+    assert reread.structure_data["1abc"].chains["1"].template_ids is None
+
+
+def test_template_ids_of_an_old_cache_are_not_written_to_lmdb(tmp_path):
+    """Converting an old JSON cache to a pickled LMDB cache drops template_ids."""
+    file = tmp_path / "legacy.json"
+    # read_datacache expects the line layout of an indented JSON file
+    file.write_text(json.dumps(_legacy_cache_json(), indent=4))
+    lmdb_dir = tmp_path / "cache_lmdb"
+
+    convert_datacache_to_lmdb(
+        file, lmdb_dir, map_size=2 * (1024**2), structure_data_encoding="pkl"
+    )
+
+    with (
+        lmdb.open(str(lmdb_dir), readonly=True, lock=False) as env,
+        env.begin() as transaction,
+    ):
+        value = transaction.get(b"structure_data:1abc")
+    chain = pickle.loads(value).chains["1"]
+    assert "template_ids" not in vars(chain)
+    assert chain.template_ids is None
+    assert chain.cluster_id == "prot-0"
