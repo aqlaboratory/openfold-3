@@ -30,7 +30,6 @@ These fields are parsed by the DataModule to create the appropriate Dataset clas
 
 import warnings
 from collections.abc import Callable
-from datetime import date
 from typing import Any, TypeVar
 
 from pydantic import (
@@ -39,7 +38,6 @@ from pydantic import (
     Field,
     FilePath,
     SerializeAsAny,
-    field_validator,
     model_validator,
 )
 from pydantic import ConfigDict as PydanticConfigDict
@@ -57,16 +55,19 @@ from openfold3.core.data.pipelines.preprocessing.template import (
 from openfold3.projects.of3_all_atom.config.dataset_config_components import (
     ChainCroppedCropSettings,
     CropSettings,
+    DisorderedPDBTemplateSettings,
     DistillationLossConfig,
     InferenceMSASettings,
     InferenceTemplateSettings,
     LossConfig,
     MonomerCropSettings,
     MSASettings,
+    ProteinMonomerTemplateSettings,
     SampleWeights,
-    TemplateCacheSettings,
     TemplateSettings,
     ValidationCropSettings,
+    ValidationTemplateSettings,
+    WeightedPDBTemplateSettings,
 )
 from openfold3.projects.of3_all_atom.config.inference_query_format import (
     InferenceQuerySet,
@@ -80,10 +81,6 @@ TEMPLATE_ALIGNMENT_FILENAMES = (
     "hmm_output.a3m.zst",
     "hmm_output.a3m",
 )
-
-# Template selection cutoff of the PDB distillation and validation sets and of
-# inference
-_CUTOFF_2021 = date(2021, 9, 30)
 
 
 class TrainingDatasetPaths(BaseModel):
@@ -301,7 +298,7 @@ def register_dataset_config(name: str) -> Callable[[_ConfigT], _ConfigT]:
 
 @register_dataset_config("WeightedPDBDataset")
 class WeightedPDBConfig(DefaultDatasetConfigSection):
-    template: TemplateSettings = TemplateSettings(min_release_date_diff_days=60)
+    template: WeightedPDBTemplateSettings = WeightedPDBTemplateSettings()
     crop: ChainCroppedCropSettings = ChainCroppedCropSettings()
     sample_weights: SampleWeights = SampleWeights()
 
@@ -309,7 +306,7 @@ class WeightedPDBConfig(DefaultDatasetConfigSection):
 @register_dataset_config("ProteinMonomerDataset")
 class ProteinMonomerConfig(DefaultDatasetConfigSection):
     sample_in_order: bool = True
-    template: TemplateSettings = TemplateSettings(max_release_date=date(2018, 4, 30))
+    template: ProteinMonomerTemplateSettings = ProteinMonomerTemplateSettings()
     crop: MonomerCropSettings = MonomerCropSettings()
     loss: DistillationLossConfig = DistillationLossConfig()
 
@@ -322,7 +319,7 @@ class RNAMonomerConfig(DefaultDatasetConfigSection):
 
 @register_dataset_config("DisorderedPDBDataset")
 class DisorderedPDBConfig(DefaultDatasetConfigSection):
-    template: TemplateSettings = TemplateSettings(max_release_date=_CUTOFF_2021)
+    template: DisorderedPDBTemplateSettings = DisorderedPDBTemplateSettings()
     crop: ChainCroppedCropSettings = ChainCroppedCropSettings()
     sample_weights: SampleWeights = SampleWeights()
     disable_non_protein_diffusion_weights: bool = True
@@ -333,9 +330,7 @@ class DisorderedPDBConfig(DefaultDatasetConfigSection):
 class ValidationPDBConfig(DefaultDatasetConfigSection):
     crop: ValidationCropSettings = ValidationCropSettings()
     msa: InferenceMSASettings = InferenceMSASettings()
-    template: InferenceTemplateSettings = InferenceTemplateSettings(
-        max_release_date=_CUTOFF_2021
-    )
+    template: ValidationTemplateSettings = ValidationTemplateSettings()
 
 
 class TrainingDatasetSpec(DatasetSpec):
@@ -369,46 +364,23 @@ class TrainingDatasetSpec(DatasetSpec):
         return values
 
 
-# Inference template defaults: the first selected templates, no date cutoff, with
-# the parsed template chains cached across seeds
-_INFER_TEMPLATE = InferenceTemplateSettings(
-    cache=TemplateCacheSettings(template_chain_cache_max_bytes=512 * 2**20),
-)
-
-
-class _InferenceTemplateChecks(BaseModel):
-    """A template setting that cannot apply at inference."""
-
-    @field_validator("template", check_fields=False)
-    @classmethod
-    def _validate_inference_template_settings(
-        cls, template: TemplateSettings
-    ) -> TemplateSettings:
-        if template.min_release_date_diff_days is not None:
-            raise ValueError(
-                "template.min_release_date_diff_days needs a query release date, "
-                "which inference queries do not have. Use template.max_release_date."
-            )
-        return template
-
-
-class InferenceDatasetConfigKwargs(_InferenceTemplateChecks):
+class InferenceDatasetConfigKwargs(BaseModel):
     """Class to hold msa, template, and pocket sampling kwargs for inference pipeline"""
 
     ccd_file_path: CCDPathOrNone = None
     msa: InferenceMSASettings = InferenceMSASettings()
-    template: InferenceTemplateSettings = _INFER_TEMPLATE
+    template: InferenceTemplateSettings = InferenceTemplateSettings()
     pocket_sampling: PocketSamplingSettings = PocketSamplingSettings()
 
 
-class InferenceJobConfig(_InferenceTemplateChecks):
+class InferenceJobConfig(BaseModel):
     """Configuration section for Inference Datasets"""
 
     query_set: InferenceQuerySet
     seeds: list[int] = [42]
     ccd_file_path: CCDPathOrNone = None
     msa: MSASettings = MSASettings()
-    template: TemplateSettings = _INFER_TEMPLATE
+    template: InferenceTemplateSettings = InferenceTemplateSettings()
     template_preprocessor_settings: TemplatePreprocessorSettings
     pocket_sampling: PocketSamplingSettings = PocketSamplingSettings()
     # Whether template features are computed; without templates, chains get empty

@@ -201,9 +201,9 @@ dataset_config_kwargs:
 (full-ref-template-settings)=
 #### 3.7.2. Template Settings (`template`)
 
-Controls which template hits are selected for each chain and how many of them are featurized. The same section configures inference (`dataset_config_kwargs.template`) and each training dataset (`dataset_configs.<split>.<name>.config.template`). A partial section is merged into the defaults, so `template: {filter: {min_hit_length: 8}}` keeps every other default.
+Controls which template hits are selected for each chain and how many of them are featurized. The same section configures inference (`dataset_config_kwargs.template`) and each training dataset (`dataset_configs.<split>.<name>.config.template`). A partial section keeps every default it does not name, so `template: {filter: {min_hit_length: 8}}` changes only that one: each dataset declares its own `TemplateSettings` subclass, and pydantic builds a partial section from the declared field type's defaults.
 
-**Pydantic Model**: [`InferenceTemplateSettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py), a subclass of `TemplateSettings` with the inference defaults
+**Pydantic Model**: [`InferenceTemplateSettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py), a subclass of `TemplateSettings` with the inference defaults. Each training dataset has one of its own: `WeightedPDBTemplateSettings`, `ProteinMonomerTemplateSettings`, `DisorderedPDBTemplateSettings` and `ValidationTemplateSettings`.
 
 **All Options**:
 - `n_templates` *(int)*: Number of template slots per chain (default: `4`)
@@ -225,7 +225,7 @@ The release date cutoff of a query is the earlier of `max_release_date` and the 
 | Dataset | `take_top_k` | Release date cutoff |
 |---|---|---|
 | `WeightedPDBDataset` | `false` | 60 days before the query structure (`min_release_date_diff_days: 60`) |
-| `DisorderedPDBDataset` | `false` | `max_release_date: 2021-09-30` |
+| `DisorderedPDBDataset` | `false` | 60 days before the query structure (`min_release_date_diff_days: 60`) |
 | `ValidationPDBDataset` | `true` | `max_release_date: 2021-09-30` |
 | `ProteinMonomerDataset` | `false` | `max_release_date: 2018-04-30` |
 | `RNAMonomerDataset` | – | no templates |

@@ -30,6 +30,9 @@ from openfold3.core.data.pipelines.preprocessing.template import (
     TemplatePreprocessorSettings,
 )
 from openfold3.core.data.tools.colabfold_msa_server import MsaComputationSettings
+from openfold3.projects.of3_all_atom.config.dataset_config_components import (
+    InferenceTemplateSettings,
+)
 from openfold3.projects.of3_all_atom.config.dataset_configs import (
     DATASET_CONFIG_REGISTRY,
     TEMPLATE_ALIGNMENT_FILENAMES,
@@ -539,7 +542,7 @@ class TestTemplateDatasetDefaults:
         "dataset_class, take_top_k, max_release_date, min_release_date_diff_days",
         [
             ("WeightedPDBDataset", False, None, 60),
-            ("DisorderedPDBDataset", False, _CUTOFF_2021, None),
+            ("DisorderedPDBDataset", False, None, 60),
             ("ValidationPDBDataset", True, _CUTOFF_2021, None),
             ("ProteinMonomerDataset", False, datetime.date(2018, 4, 30), None),
             ("RNAMonomerDataset", False, None, None),
@@ -569,7 +572,7 @@ class TestTemplateDatasetDefaults:
 
     def test_explicit_null_turns_a_default_cutoff_off(self, tmp_path):
         template = _validate_dataset_config(
-            "DisorderedPDBDataset", tmp_path, template={"max_release_date": None}
+            "ValidationPDBDataset", tmp_path, template={"max_release_date": None}
         ).template
 
         assert template.max_release_date is None
@@ -591,12 +594,21 @@ class TestTemplateInferenceDefaults:
         assert template.filter.min_hit_length == 8
         assert template.filter.max_subsequence_ratio == 0.95
 
-    def test_release_date_diff_is_rejected_at_inference(self):
-        """Inference queries have no release date, so the setting cannot apply."""
+    @pytest.mark.parametrize(
+        "config_class", [InferenceDatasetConfigKwargs, InferenceTemplateSettings]
+    )
+    def test_release_date_diff_is_rejected_at_inference(self, config_class):
+        """Inference queries have no release date, so the setting cannot apply.
+
+        The settings class itself rejects it, so every config section that declares
+        it does too.
+        """
+        data = {"min_release_date_diff_days": 60}
+        if config_class is not InferenceTemplateSettings:
+            data = {"template": data}
+
         with pytest.raises(ValidationError, match="min_release_date_diff_days"):
-            InferenceDatasetConfigKwargs.model_validate(
-                {"template": {"min_release_date_diff_days": 60}}
-            )
+            config_class.model_validate(data)
 
 
 @pytest.mark.filterwarnings("ignore:No template paths provided")
