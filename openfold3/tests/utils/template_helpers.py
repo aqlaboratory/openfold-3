@@ -1058,6 +1058,7 @@ def write_training_template_fixture(
             reference_mol_id=None,
             alignment_representative_id="1qry_A",
             cluster_id="prot-0",
+            cluster_size=1,
         )
         for chain_id in ("A", "B")
     }
