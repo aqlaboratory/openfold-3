@@ -373,9 +373,7 @@ class TestCCDConsumers:
         assert dataset.ccd.path == template_ccd_sqlite
         assert dataset.ccd["ALA"] is not None
 
-    def test_template_inference_preparation(
-        self, monkeypatch, tmp_path, template_ccd_sqlite
-    ):
+    def test_template_inference_preparation(self, tmp_path, template_ccd_sqlite):
         opened = []
 
         def open_and_record(path):
@@ -383,12 +381,12 @@ class TestCCDConsumers:
             opened.append(ccd)
             return ccd
 
-        monkeypatch.setattr(template_inference, "open_ccd", open_and_record)
-        prepare_inference_template_inputs(
-            _query_set(),
-            TemplateSettings(),
-            _template_settings(tmp_path, ccd_file_path=template_ccd_sqlite),
-        )
+        with patch.object(template_inference, "open_ccd", open_and_record):
+            prepare_inference_template_inputs(
+                _query_set(),
+                TemplateSettings(),
+                _template_settings(tmp_path, ccd_file_path=template_ccd_sqlite),
+            )
         assert isinstance(opened[0], SQLiteCCD)
         assert opened[0].path == template_ccd_sqlite
 
