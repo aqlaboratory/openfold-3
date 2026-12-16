@@ -3780,6 +3780,8 @@ openfold3/tests/inference/conftest.py:0: error: Module "openfold3.core.data.tool
 openfold3/tests/inference/test_rcsb_cache.py:0: error: Module "openfold3.core.data.tools.rscb" does not explicitly export attribute "requests"  [attr-defined]
 openfold3/tests/inference/test_rcsb_cache.py:0: error: Module "openfold3.core.data.tools.rscb" does not explicitly export attribute "requests"  [attr-defined]
 openfold3/tests/inference/test_rcsb_cache.py:0: error: Module "openfold3.core.data.tools.rscb" does not explicitly export attribute "time"  [attr-defined]
+openfold3/tests/scripts/data_preprocessing/test_convert_template_alignments.py:0: note: By default the bodies of untyped functions are not checked, consider using --check-untyped-defs  [annotation-unchecked]
+openfold3/tests/scripts/data_preprocessing/test_convert_template_alignments.py:0: note: By default the bodies of untyped functions are not checked, consider using --check-untyped-defs  [annotation-unchecked]
 openfold3/tests/test_chain_pair_mask.py:0: error: Module "openfold3.core.data.framework.single_datasets.validation" does not explicitly export attribute "make_chain_pair_mask_padded"  [attr-defined]
 openfold3/tests/test_confidence_metrics.py:0: error: Module "openfold3.core.metrics.sample_ranking" does not explicitly export attribute "compute_ptm"  [attr-defined]
 openfold3/tests/test_data/tokenization/construct_tokenization_examples.py:0: error: Argument 3 to "add_unresolved_atoms" has incompatible type "BiotiteCCDWrapper"; expected "CIFFile"  [arg-type]
