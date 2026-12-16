@@ -2521,3 +2521,30 @@ Fourth consecutive fully clean night (after 12-12, 12-13, 12-14), with all three
 | test-pixi-amd | **SKIPPED** | — | same guard |
 
 Expected skip on the secondary slot (intended for other repos, not `aqlaboratory/openfold-3`) — same pattern as every prior night in this log. Does not affect the day's coverage line above (based on the primary slot, run #457, per this log's established convention). Confirms the primary/secondary slot assignment fresh for tonight: `17 3 * * *` executed jobs (run #457), `17 4 * * *` had all jobs skipped (run #458) — consistent with every prior night in this log.
+
+## 2026-12-16
+
+### Run #459 — primary nightly (schedule `17 3 * * *`, main @ `c474666` (merge PR #541 "CI: For docker CPU tests, use image locally", changed since `0e3294e`, 12-09 through 12-15), [49709043073](https://github.com/aqlaboratory/openfold-3/actions/runs/49709043073))
+
+| Job | State | Duration | Notes |
+|-----|-------|----------|-------|
+| test-pixi-cuda-brev (openfold3-cuda12) | **PASSED** | 29m28s | `test-openfold-docker-pixi` 03:27:30–03:56:58. `start-brev-runner` 03:19:41–03:27:29 (7m48s), `stop-brev-runner` 03:57:00–04:04:43 (7m43s), both clean. |
+| test-pixi-cuda-brev (openfold3-cuda13) | **PASSED** | 28m01s | `test-openfold-docker-pixi` 03:27:31–03:55:32. `start-brev-runner` 03:19:41–03:27:30 (7m49s), `stop-brev-runner` 03:55:35–04:03:13 (7m38s), both clean. |
+| test-pixi-amd (openfold3-rocm7) | **PASSED** | 48m17s | `test-openfold-docker-pixi-amd` 03:19:41–04:07:58. |
+
+**2026-12-16: 3/3 passed · 0 skipped · 0 queued · 0 need attention · 0 cleanup failure**
+
+rocm10 (informational, not in N/3): **CANCELLED** — hit its `timeout-minutes: 60` cap (`ci-integration-test-pixi-amd-reusable.yml` line 30). Job [153146773114](https://github.com/aqlaboratory/openfold-3/actions/runs/49709043073/job/153146773114) ran 04:08:00–05:08:21 (60m21s, ≥ cap). All pytest cases up through the templated-MSA inference suite passed clean (last `PASSED` at 05:05:46.58), then the log goes quiet after `Using default model settings for of3_all_atom` for 2m27s with no further pytest output before `##[error]The operation was canceled.` at 05:08:13, inside the "Run integration test" step. No `InsufficientInstanceCapacity` (rules out `aws-capacity`), no CUDA-busy message (rules out `gpu-unavailable`), not stuck `QUEUED` (rules out `runner-offline`), and no literal `test_inference_writes_outputs[msa-...]`-with-no-verdict or `TimeoutError: MSA server` text present (all MSA-suite cases in this run completed with a verdict before the hang, so the `msa-hang` signature does not match on the log text itself, only on the superficial shape). No checkpoint/pickle error (rules out `parameter-cache`), no build/push failure (`build-push`), no pytest `FAILED` line (`code`, and there can't be one since the run was cancelled, not failed). Classified **unclassified** per this log's rule — logged in `test-failures.md`.
+
+Both `stop-brev-runner` cleanup jobs succeeded clean tonight (durations above) — no cleanup failure, no orphaned-Brev-instance risk. `start-brev-runner` also succeeded both legs.
+
+All three tracked jobs passed clean on the first commit change since 12-09 (`0e3294e` → `c474666`, merge of PR #541 changing how docker CPU tests load their image — no functional change to the GPU integration jobs tracked here). The only item needing attention tonight is the out-of-scope `rocm10` leg hitting its 60-minute cap mid-suite with no diagnostic signature in the log — flagged for a human to check whether the AMD box's full `rocm10` suite now routinely runs long enough to graze the cap (this is the first time it's hit the cap exactly, vs. the 10-23/11-04-style capacity or runner-offline incidents seen on this leg before), and recorded in `test-failures.md` rather than `aws-outage-failures.md` since no AWS/Brev-capacity signature was present.
+
+### Run #460 — secondary nightly (schedule `17 4 * * *`, main @ `c474666` (unchanged), [49717314603](https://github.com/aqlaboratory/openfold-3/actions/runs/49717314603))
+
+| Job | State | Duration | Notes |
+|-----|-------|----------|-------|
+| test-pixi-cuda-brev | **SKIPPED** | — | `if:` guard: `github.event_name != 'schedule' \|\| (vars.RUN_NIGHTLY == 'true' && github.event.schedule == vars.NIGHTLY_CRON)` evaluated false on this slot (`17 4 * * *`) — job-level skip before matrix expansion |
+| test-pixi-amd | **SKIPPED** | — | same guard |
+
+Expected skip on the secondary slot (intended for other repos, not `aqlaboratory/openfold-3`) — same pattern as every prior night in this log. Does not affect the day's coverage line above (based on the primary slot, run #459, per this log's established convention). Confirms the primary/secondary slot assignment fresh for tonight: `17 3 * * *` executed jobs (run #459), `17 4 * * *` had all jobs skipped (run #460) — consistent with every prior night in this log.

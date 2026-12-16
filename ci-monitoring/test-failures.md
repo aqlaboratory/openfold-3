@@ -1420,3 +1420,34 @@ First recurrence of the Brev-runner-registration-timeout signature since the 12-
 ### Assessment
 
 All three tracked jobs (both Brev CUDA legs, AMD `rocm7`) ran clean tonight, ending the one-night Brev-registration-timeout blip from 12-11 with no recurrence — both `start-brev-runner` and `stop-brev-runner` succeeded on both legs with no orphaned-instance risk. The only non-pass tonight is the out-of-scope `rocm10` leg, which cannot be classified beyond `unclassified (log unavailable)` because GitHub's log-storage backend returned `BlobNotFound` for this job on every fetch attempt in this run of the routine. Main unchanged at `0e3294e` since 12-09. **Flagged for a human:** the `rocm10` job's log should be checked directly in the GitHub Actions UI (web log viewer sometimes succeeds when the REST logs-download endpoint 404s on a very recently completed job, or the blob may simply be gone) to determine the real failure signature; since `rocm10` is out-of-scope informational-only, this does not block the day's 3/3 coverage but should not be left unclassified indefinitely if it recurs.
+
+---
+
+## 2026-12-16
+
+**Cause:** `unclassified` — the out-of-scope `test-pixi-amd (openfold3-rocm10)` leg concluded `cancelled`, hitting its `timeout-minutes: 60` cap mid-pytest-suite with no matching failure signature in the log. All three tracked jobs (both Brev CUDA legs, AMD `rocm7`) passed clean.
+
+- **Run ID:** [49709043073](https://github.com/aqlaboratory/openfold-3/actions/runs/49709043073) (run #459, primary nightly, schedule `17 3 * * *`)
+- **Branch:** main @ `c47466664cd360886525215fcd6156072ae0a50a` (merge PR #541 "CI: For docker CPU tests, use image locally" — first change since `0e3294e`, 12-09 through 12-15)
+
+### Cancelled jobs
+
+| Job | Job ID | Time | Notes |
+|-----|--------|------|-------|
+| `test-pixi-amd (openfold3-rocm10) / test-openfold-docker-pixi-amd` (out-of-scope leg) | 153146773114 | 04:08:00–05:08:21 (60m21s, ≥ 60m cap; "Run integration test" step) | **CANCELLED** — ran to its `timeout-minutes: 60` cap (`.github/workflows/ci-integration-test-pixi-amd-reusable.yml:30`). All MSA-suite `test_inference_writes_outputs[msa-*]` cases completed with a `PASSED` verdict well before the hang (last at 05:05:46.58, test `test_kernels.py`/`test_heads.py` suite). Log then shows only `Using default model settings for of3_all_atom` and goes silent for 2m27s before `##[error]The operation was canceled.` at 05:08:13 — no further pytest output, no test name printed for whatever was running when the cap hit. No `InsufficientInstanceCapacity` (`aws-capacity`), no CUDA-busy message (`gpu-unavailable`), job was never stuck `QUEUED` (`runner-offline`), no literal `TimeoutError: MSA server` or unresolved `test_inference_writes_outputs[msa-...]` case (`msa-hang` — shape resembles it but the required log text is absent), no checkpoint/pickle error (`parameter-cache`), no build/push failure (`build-push`), and no pytest `FAILED` line (`code` — can't apply to a cancelled, non-failed job). Classified `unclassified` per this log's rule. |
+
+### Passing jobs
+
+| Job | Status | Job ID | Duration |
+|-----|--------|--------|----------|
+| `test-pixi-cuda-brev (openfold3-cuda12) / start-brev-runner` | **success** | 153124749043 | 7m48s (03:19:41–03:27:29) |
+| `test-pixi-cuda-brev (openfold3-cuda13) / start-brev-runner` | **success** | 153124748928 | 7m49s (03:19:41–03:27:30) |
+| `test-pixi-cuda-brev (openfold3-cuda12) / test-openfold-docker-pixi` | **success** | 153128443477 | 29m28s (03:27:30–03:56:58) |
+| `test-pixi-cuda-brev (openfold3-cuda13) / test-openfold-docker-pixi` | **success** | 153128452175 | 28m01s (03:27:31–03:55:32) |
+| `test-pixi-cuda-brev (openfold3-cuda12) / stop-brev-runner` | **success** | 153141772023 | 7m43s (03:57:00–04:04:43) |
+| `test-pixi-cuda-brev (openfold3-cuda13) / stop-brev-runner` | **success** | 153141146992 | 7m38s (03:55:35–04:03:13) |
+| `test-pixi-amd (openfold3-rocm7) / test-openfold-docker-pixi-amd` | **success** | 153124748539 | 48m17s (03:19:41–04:07:58) |
+
+### Assessment
+
+All three tracked jobs ran clean on the first main-branch change since 12-09 (PR #541, a docker-CPU-test-image-loading change with no bearing on the GPU integration jobs tracked here) — no code-regression signal. Both `stop-brev-runner` cleanup jobs succeeded on both legs, no orphaned-Brev-instance risk. The only incident tonight is the out-of-scope `rocm10` leg grazing its 60-minute cap with no diagnostic signature — this is a new shape for this leg (prior `rocm10` incidents in this log were `aws-capacity`, `runner-offline`, or `unclassified (log unavailable)`; tonight the log was fully available but simply doesn't name what was running when time ran out). **Flagged for a human:** check whether the `rocm10` suite's typical runtime has crept close to 60 minutes on its own (in which case the cap may need raising) or whether something genuinely hung after the last `PASSED`; the GitHub Actions web log viewer or a `workflow_dispatch` re-run with verbose pytest output would help confirm which.
