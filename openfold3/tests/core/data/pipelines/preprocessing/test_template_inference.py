@@ -19,6 +19,7 @@ import io
 import logging
 from datetime import date
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -177,7 +178,7 @@ def test_kalign_hit_row_roundtrip(tmp_path, template):
     assert np.all(np.diff(pairs, axis=0) > 0)
 
 
-def test_peptides_of_nucleotide_letters_are_aligned_as_protein(monkeypatch):
+def test_peptides_of_nucleotide_letters_are_aligned_as_protein():
     """Peptides of only A, C, G and T are aligned with protein scoring, not as DNA,
     in hit table conversion and for template structures given directly."""
     query = "GCATGCAGTCAGTCAAGCTTGCA"
@@ -186,12 +187,12 @@ def test_peptides_of_nucleotide_letters_are_aligned_as_protein(monkeypatch):
     # As DNA, query residue 9 (T) would pair with template residue 9
     assert row[2] == b"GCATGCAGtTCAGTCAAGC-TGCA"
 
-    monkeypatch.setattr(
+    with patch.object(
         ti,
         "_chain_residues",
         lambda chain, letters: (template, np.arange(1, len(template) + 1)),
-    )
-    _, idx_map = ti._align_cif_chain(query, None, {})
+    ):
+        _, idx_map = ti._align_cif_chain(query, None, {})
     assert idx_map[8].tolist() == [9, 10]
 
 
@@ -299,19 +300,19 @@ def test_use_templates_false_gives_empty_features(world, tmp_path):
     assert (features["template_restype"].numpy() == GAP).all()
 
 
-def test_timed_out_preparation_does_not_fail_the_run(
-    world, tmp_path, monkeypatch, caplog
-):
+def test_timed_out_preparation_does_not_fail_the_run(world, tmp_path, caplog):
     """A job stopped by its timeout is logged; the run goes on without what it would
     have found."""
 
     def timed_out(timeout, func, args=(), kwargs=None):
         raise ti.FunctionTimedOut("", timeout, func, args, kwargs)
 
-    monkeypatch.setattr(ti, "func_timeout", timed_out)
     query_set = _query_set(_alignment(world, tmp_path))
     tps = _tps(tmp_path, structure_directory=world.mmcif_directory)
-    with caplog.at_level(logging.WARNING, logger=ti.logger.name):
+    with (
+        patch.object(ti, "func_timeout", timed_out),
+        caplog.at_level(logging.WARNING, logger=ti.logger.name),
+    ):
         prepare_inference_template_inputs(query_set, TEMPLATE, tps)
     assert any(
         f"stopped after {tps.preprocess_timeout} s" in r.getMessage()
@@ -435,7 +436,7 @@ def test_m8_tables_of_other_queries_do_not_collide(world, tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_skip_rule_and_downloads(world, tmp_path, monkeypatch):
+def test_skip_rule_and_downloads(world, tmp_path):
     """A hit absent from the global index is not downloaded when the cutoff is on
     or before the index snapshot; without a cutoff it is."""
     records = [world.records[("1abc", "A")]]
@@ -450,8 +451,6 @@ def test_skip_rule_and_downloads(world, tmp_path, monkeypatch):
         calls.append((pdb_id, file_format))
         return io.StringIO(cif_text)
 
-    monkeypatch.setattr(ti.rcsb, "fetch", fetch)
-
     def prepare(template, name):
         tps = _tps(
             tmp_path / name,
@@ -462,16 +461,19 @@ def test_skip_rule_and_downloads(world, tmp_path, monkeypatch):
         prepare_inference_template_inputs(_query_set(alignment), template, tps)
         return tps
 
-    prepare(TEMPLATE, "cutoff")
-    assert calls == []
+    with patch.object(ti.rcsb, "fetch", fetch):
+        prepare(TEMPLATE, "cutoff")
+        assert calls == []
 
-    tps = prepare(TEMPLATE.model_copy(update={"max_release_date": None}), "no_cutoff")
+        tps = prepare(
+            TEMPLATE.model_copy(update={"max_release_date": None}), "no_cutoff"
+        )
     assert calls == [("2def", "cif")]
     assert (tps.run_structure_directory / "2def.cif").read_text() == cif_text
 
 
 @pytest.mark.parametrize("status, memoized", [(404, True), (429, False)])
-def test_download_http_errors(tmp_path, monkeypatch, caplog, status, memoized):
+def test_download_http_errors(tmp_path, caplog, status, memoized):
     """A 404 (an invalid ID) is memoized without a warning; other HTTP errors are
     logged and tried again."""
     urls = []
@@ -483,12 +485,14 @@ def test_download_http_errors(tmp_path, monkeypatch, caplog, status, memoized):
         response.url = url
         return response
 
-    monkeypatch.setattr(requests.Session, "get", get)
     tps = _tps(tmp_path, fetch_missing_structures=True)
     tps.run_structure_directory = tmp_path
     resolver = ti.TemplateStructureResolver(tps, ccd=None, letters=None)
     ctx = ti._JobCtx(write=None)
-    with caplog.at_level(logging.WARNING, logger=ti.logger.name):
+    with (
+        patch.object(requests.Session, "get", get),
+        caplog.at_level(logging.WARNING, logger=ti.logger.name),
+    ):
         for _ in range(2):
             assert resolver.ensure_entry("9zzz", ctx) is None
 
@@ -605,7 +609,7 @@ def test_cif_direct_missing_cif_is_skipped(template_ccd_sqlite):
     assert candidates == []
 
 
-def test_cif_direct_explicit_mode_validation(template_ccd_sqlite, monkeypatch):
+def test_cif_direct_explicit_mode_validation(template_ccd_sqlite):
     ccd = SQLiteCCD(template_ccd_sqlite)
 
     def chain(label):
@@ -619,6 +623,8 @@ def test_cif_direct_explicit_mode_validation(template_ccd_sqlite, monkeypatch):
         ti.validate_cif_direct_explicit(chain("Z"), ccd, ccd.letters)
     ti.validate_cif_direct_explicit(chain("B"), ccd, ccd.letters)
 
-    monkeypatch.setattr(ti, "_align_cif_chain", lambda *args: None)
-    with pytest.raises(ValueError, match="no residue of chain 'B' .* aligns"):
+    with (
+        patch.object(ti, "_align_cif_chain", lambda *args: None),
+        pytest.raises(ValueError, match="no residue of chain 'B' .* aligns"),
+    ):
         ti.validate_cif_direct_explicit(chain("B"), ccd, ccd.letters)
