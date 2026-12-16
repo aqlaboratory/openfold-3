@@ -23,9 +23,9 @@ writes per-chain structure arrays from template structure files.
 import logging
 import multiprocessing as mp
 import os
-import traceback
+from multiprocessing.pool import Pool, ThreadPool
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import numpy as np
 from biotite.structure import AtomArray
@@ -125,6 +125,9 @@ class TemplatePreprocessorSettings(BaseModel):
             its used chains as structure arrays under the output directory.
         n_processes (int):
             Number of processes to use for template preprocessing.
+        worker_pool (Literal["process", "thread"]):
+            Whether the ``n_processes`` workers are separate processes or threads in
+            the calling process.
         chunksize (int):
             Number of tasks per worker in multiprocessing.
         preprocess_timeout (int):
@@ -181,6 +184,7 @@ class TemplatePreprocessorSettings(BaseModel):
     fetch_missing_structures: bool = True
     preparse_structures: bool = True
     n_processes: int = 1
+    worker_pool: Literal["process", "thread"] = "process"
     chunksize: int = 1
     preprocess_timeout: int = 300
 
@@ -291,6 +295,19 @@ class TemplatePreprocessorSettings(BaseModel):
         self._run_owned_output_directory = None
 
 
+def _make_worker_pool(
+    worker_pool: Literal["process", "thread"], n_processes: int
+) -> Pool:
+    """Creates the pool that template preprocessing runs its workers in.
+
+    Process workers run in parallel. Thread workers run in the calling process, which
+    spares process startup and keeps them within reach of debuggers and tests.
+    """
+    if worker_pool == "thread":
+        return ThreadPool(n_processes)
+    return mp.Pool(n_processes)
+
+
 class TemplateStructurePreprocessor:
     """Preprocessing pipeline for template structures.
 
@@ -302,6 +319,7 @@ class TemplateStructurePreprocessor:
         self.moltypes = config.moltypes
 
         self.n_processes = config.n_processes
+        self.worker_pool = config.worker_pool
         self.chunksize = config.chunksize
 
         self.structure_directory = config.structure_directory
@@ -319,13 +337,16 @@ class TemplateStructurePreprocessor:
         ]
 
         if not self.template_entry_ids:
-            print(
-                f"No template structure files found in {self.structure_directory} "
-                f"with format {self.structure_file_format}"
+            logger.warning(
+                "No template structure files found in %s with format %s",
+                self.structure_directory,
+                self.structure_file_format,
             )
             return
 
-        print(f"Found {len(self.template_entry_ids)} template structures to process.")
+        logger.info(
+            "Found %d template structures to process.", len(self.template_entry_ids)
+        )
 
     def __call__(self) -> None:
         if not self.template_entry_ids:
@@ -337,7 +358,7 @@ class TemplateStructurePreprocessor:
                 "output_directory)"
             )
         self.structure_array_directory.mkdir(parents=True, exist_ok=True)
-        with mp.Pool(self.n_processes) as pool:
+        with _make_worker_pool(self.worker_pool, self.n_processes) as pool:
             for _ in tqdm(
                 pool.imap_unordered(
                     self._preprocess_template_structure_for_template,
@@ -361,13 +382,11 @@ class TemplateStructurePreprocessor:
                 self.ccd,
                 self.moltypes,
             )
-        except Exception as e:
-            print(
-                f"Failed to preprocess template structure "
-                f"{template_entry_id}:"
-                f"\n\nException:\n{str(e)}"
-                f"\n\nType:\n{type(e).__name__}"
-                f"\n\nTraceback:\n{traceback.format_exc()}"
+        except Exception:
+            logger.error(
+                "Failed to preprocess template structure %s",
+                template_entry_id,
+                exc_info=True,
             )
 
 
