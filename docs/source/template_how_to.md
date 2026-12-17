@@ -15,6 +15,7 @@ The main steps detailed in this guide are:
 1. {ref}`Providing files for template featurization <1-template-files>`
 2. {ref}`Adding template information to the inference query json <2-specifying-template-information-in-the-inference-query-file>`
 3. {ref}`High-throughput workflow support <3-optimizations-for-high-throughput-workflows>`
+4. {ref}`Template outputs of an inference run <4-template-outputs-of-a-run>`
 
 (1-template-files)=
 ## 1. Template Files
@@ -288,7 +289,7 @@ template_preprocessor_settings:
   structure_array_directory: <path/to/template_structure_arrays>
 ```
 
-Hits the index does not cover (e.g. entries released after the snapshot) are still parsed from local structures or downloaded, and kept in a run-local index under the output directory, unless the template date cutoff is on or before the snapshot date: then they are skipped without a download, since every entry released by then is in the index or was left out by its builder. The index and the arrays are only read.
+Hits the index does not cover (e.g. entries released after the snapshot) are still parsed from local structures or downloaded, and kept in a run-local index under the output directory, unless the template date cutoff is on or before the snapshot date: then they are skipped without a download, since every entry released by then is in the index or was left out by its builder. The index and the arrays are only read. To look inside an index, see {ref}`Section 4.3 <43-inspecting-the-template-metadata-index>`.
 
 (32-template-structure-preprocessing)=
 ### 3.2. Template Structure Preprocessing
@@ -314,3 +315,141 @@ template_preprocessor_settings:
 ```
 
 where a {ref}`CCD SQLite <312-ccd-sqlite>` can be optionally provided if the template structures contain custom ligands or other chemical components. The script writes `<structure_array_directory>/<entry_id>/<entry_id>_<chain_id>.npz` for every chain of the requested molecule types, plus a `chain_id_to_moltype.npz` per entry that maps its chains to molecule types; keep it with the arrays. These arrays have no metadata index; to use a local mirror without parsing at inference, build the arrays and the index together as in {ref}`Section 3.1.3 <313-template-metadata-index>` instead.
+
+(4-template-outputs-of-a-run)=
+## 4. Template Outputs of an Inference Run
+
+Before the model runs, an inference run prepares its template inputs once: it checks every template alignment, converts `m8` hit tables into alignments, finds the structures of the hits and records what it found. The files it writes are intermediates, not results, and by default they are removed when the run ends. This section describes where they are, what each one is for and how to read them, which is mostly useful for finding out why a chain did or did not get a template. The {doc}`template explanatory document <template_explanation>` describes the pipeline that reads them.
+
+### 4.1. Where the Files Are, and When They Are Kept
+
+The template files of a run go to its *template output directory*:
+- By default, `<output_dir>/openfold3_intermediates/template_data/<run-id>/`, a directory created for, and owned by, this run (see {ref}`Saving MSA outputs <34-saving-msa-outputs>`). When `msa_computation_settings.cleanup_msa_dir` is `true` (the default), it is **removed** when the run finishes or stops on a handled error. A crashed process or node may leave it behind.
+- If `template_preprocessor_settings.output_directory` is set, that directory. It is never removed, so set it to keep the files:
+
+```yaml
+template_preprocessor_settings:
+  output_directory: <path/to/template_outputs>
+```
+
+An explicitly set directory can be shared by several runs: downloaded structures and structure arrays written by one run are reused by the next. Each run replaces the `template_metadata.sqlite` and converted alignments of an earlier one, so runs sharing a directory must not run at the same time.
+
+Files are written only when there is something to prepare. The directory stays empty, or is not created, when no chain has template inputs, when every template input is a {ref}`CIF given directly <23-cif-direct-templates>` (those are read at featurization and leave no intermediates), or when the template alignments are `sto`/`a3m` files and the run can neither download structures (`fetch_missing_structures: false`) nor read them from a `structure_directory`.
+
+### 4.2. Layout
+
+```text
+<template output directory>/
+├── template_structures/
+│   └── <pdb_id>.cif                     # structures downloaded from RCSB
+├── template_structure_arrays/
+│   └── <pdb_id>/
+│       └── <pdb_id>_<label_chain>.npz   # one structure array per protein chain
+├── template_alignments/
+│   └── seq-<hash>.aln-<hash>.a3m        # one alignment per converted .m8 hit table
+└── template_metadata.sqlite             # the run-local template metadata index
+```
+
+**`template_structures/`**: The mmCIF files downloaded for hits whose structure was not in your `structure_directory` (or in a {ref}`template metadata index <313-template-metadata-index>` with its arrays). Downloads happen only while the inputs are prepared, never while the model runs, and at most `max_prepare_resolves` (200) structures are parsed or downloaded per alignment.
+
+**`template_structure_arrays/`**: Every protein chain of every entry read from an mmCIF file, as a Biotite `AtomArray` saved with `numpy.savez_compressed`. They are written when `preparse_structures` is `true` (the default) or a `structure_array_directory` is configured, and featurization loads templates from them instead of parsing mmCIF files again. Each file is named by the **label** chain ID (`label_asym_id`) of its chain. Unlike the arrays of `preprocess_template_structures_of3.py` (Section 3.2), there is no `chain_id_to_moltype.npz`. A chain that already has an array in `structure_array_directory` is not written again. Load one with `openfold3.core.data.io.structure.atom_array.read_atomarray_from_npz`.
+
+**`template_alignments/`**: The alignments converted from `m8` hit tables ({ref}`Section 1.1.3 <11-template-aligment-file-format>`). This is the alignment the hit filter actually reads for a chain with an `m8` input, so it is the first place to look when such a chain gets unexpected templates. The name is `seq-<SHA-256 of the uppercase query sequence>.aln-<SHA-256 of the hit table's contents>.a3m`; the query sequence is also the file's first record, `>query`, so `grep -l <sequence> template_alignments/*.a3m` finds the file of a chain. Each hit row is named `<pdb_id>_<author chain>/<start>-<end>` with the description `mol:protein length:<N>`, in the hit table's e-value order. Two things differ from the hit table:
+
+- hits whose structure could not be found, or that Kalign could not align, are missing;
+- hits are converted only until the hit filter has selected its templates (`n_templates` of them, with the inference default `take_top_k: true`), so the file usually holds only the first rows of the table. A table whose preparation timed out (`preprocess_timeout`) is cut where it stopped.
+
+**`template_metadata.sqlite`**: The run-local template metadata index: one record per protein chain of every entry resolved for this run, in the same format as the index built by `build_template_metadata.py` (Section 3.1.3). The hit filter looks up each hit in it to decide, without opening any structure file, whether the hit is usable and which residues it maps to. Chains that a configured global index (`metadata_path`) already serves with a structure array are not repeated here; the filter reads the global index first, then this one. It is written only if at least one record was built. Section 4.3 describes how to read it.
+
+(43-inspecting-the-template-metadata-index)=
+### 4.3. Inspecting the Template Metadata Index
+
+The index is a SQLite file with a single table, `kv (key TEXT PRIMARY KEY, data BLOB NOT NULL)`. The records are packed binary, so a plain `sqlite3` dump is not readable. Use the [template metadata reader](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/dump_template_metadata.py), which decodes them with the same code as the pipeline:
+
+```
+python scripts/data_preprocessing/dump_template_metadata.py \
+    <template output directory>/template_metadata.sqlite [<pdb_id> ...] \
+    [--array-directory <template output directory>/template_structure_arrays] \
+    [--summary] [--json] [--limit N]
+```
+
+With PDB IDs, only the records of those entries are printed; `--array-directory` adds each chain's structure array path and whether it exists; `--summary` prints only the meta row and the counts; `--json` prints one JSON object per record. The script also works on a global index built by `build_template_metadata.py`, and exits with status 1 if it finds a record without its label pointer or a pointer without its record. Example output:
+
+```
+Index: template_metadata.sqlite
+meta: {"format": "of3-template-metadata", "letter_table_sha1": null, "schema_version": 1, "snapshot_date": null}
+  -> run-local (built at inference)
+letters: 0 components with a one-letter code (not X)
+rows: 2 records (a/), 2 label pointers (l/)
+
+1abc  auth 'A'  label 'B'
+  released 2001-02-03, entity 1, PROTEIN, flags: has_array, has_mmcif
+  8 residues, 6 resolved (lowercase: no coordinates)
+  mKLVDDAg
+...
+```
+
+#### 4.3.1. Keys
+
+The table has four kinds of keys:
+
+| Key | Value |
+|---|---|
+| `meta` | JSON: `format` (`"of3-template-metadata"`), `schema_version` (1), `snapshot_date` and `letter_table_sha1` |
+| `letters` | JSON: the one-letter code of each chemical component the sequences were built with, codes other than `X` only |
+| `a/<pdb_id>/<author chain>` | the record of one protein chain (the primary key) |
+| `l/<pdb_id>/<label chain>` | the author chain ID of a label chain, as ASCII: a pointer to its `a/` record |
+
+PDB IDs are lowercase; chain IDs are case-sensitive and kept exactly.
+
+`snapshot_date` is `null` in a run-local index: it was built from whatever structures the run found, not from a mirror copied on a known date. A global index has the date of its mirror. `letter_table_sha1` is `null` when the one-letter codes were looked up in the CCD as needed (Biotite's bundled CCD, with no CCD SQLite and no global index); the run then reads the codes from the CCD, not from the `letters` row, which can be incomplete or empty.
+
+#### 4.3.2. Records
+
+A record describes one protein chain. Its fields, in stored order (little-endian):
+
+| Field | Type | Meaning |
+|---|---|---|
+| version | u8 | record layout version, 1 |
+| flags | u8 | bit 0: a structure array was written for the chain; bit 1: its mmCIF file was available |
+| release date | u32 | date ordinal (Python `date.toordinal()`) of the entry's earliest revision |
+| `n_res` | u32 | number of residues in the full chain |
+| entity ID | u32 | the chain's entity |
+| molecule type | u8 | `MoleculeType` (0 = protein) |
+| label, author ID lengths | u8, u8 | byte lengths of the two chain IDs |
+| label chain ID, author chain ID | ASCII | |
+| sequence | `n_res` bytes | one-letter codes of the **full** chain, resolved or not: residue `i` (0-based) is `label_seq_id` `i + 1`; `X` for components without a code |
+| resolved mask | `ceil(n_res / 8)` bytes | one bit per residue (`numpy.packbits`), set if any of its atoms has coordinates |
+
+All records of a run-local index have the mmCIF flag set, since they were built from mmCIF files; the array flag is set only if the chain's array was written or found. To decode a record in Python, use `decode_record` from `openfold3.core.data.io.structure.template_metadata`, or `SQLiteTemplateMetadataIndex(path).get_by_author_chain(pdb_id, chain_id)`.
+
+#### 4.3.3. Author and Label Chain IDs
+
+Every chain has two IDs: the **author** chain ID (`auth_asym_id`), chosen by the depositors, and the **label** chain ID (`label_asym_id`), assigned by the PDB. They often differ (chain `A` of the authors can be label chain `B`), and different parts of the pipeline use different ones:
+
+| Where | Chain ID |
+|---|---|
+| hit names in `sto`/`a3m` alignments, and in the converted alignments in `template_alignments/` | author |
+| `a/` record keys | author |
+| hit names in `m8` hit tables (column 2) | label |
+| `template_cif_chain_ids` of CIF direct templates | label |
+| `l/` pointer keys | label |
+| structure array files, `<pdb_id>_<label chain>.npz` | label |
+
+So, to connect a hit row to its structure array:
+1. take the PDB ID and **author** chain ID from the row name, e.g. `1abc_A/1-14` → `1abc`, `A`;
+2. read the record `a/1abc/A`; it holds the label chain ID, e.g. `B`;
+3. the array is `template_structure_arrays/1abc/1abc_B.npz`.
+
+The reader prints both IDs and, with `--array-directory`, the array path of every record. The other way round, from a label chain ID (an `m8` hit or an array file name), the `l/` row gives the author chain ID, and so the record. An entry whose author and label chain IDs are not one-to-one over its polymer chains gets no records at all.
+
+### 4.4. Confirming a Template Reached the Model
+
+The files above show which templates were available and selected. To see the template features the model actually received, set:
+
+```yaml
+output_writer_settings:
+  write_features: true
+```
+
+Each prediction then also writes its input features to `<output_dir>/<query_name>/seed_<seed>/<query_name>_seed_<seed>_batch.pt`, a dictionary of tensors that can be read with `torch.load`. The template features have a template dimension of size `n_templates` (4 by default) and start with `template_`; a slot is empty when its `template_pseudo_beta_mask` is all zeros.
