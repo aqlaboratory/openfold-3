@@ -342,7 +342,7 @@ model_update:
 
 #### 🔴 AMD ROCm Inference with Triton Kernels
 
-On AMD GPUs, OpenFold3 can use native Triton kernels for the Evoformer attention and TriangleMultiplicativeUpdate layers instead of the default CUDA-specific kernels.
+On AMD GPUs, OpenFold3 uses Triton kernels for TriangleAttention and TriangleMultiplicativeUpdate layers instead of the CUDA-specific cuequivariance kernels. The kernels are provided by [geometric-nn-ops](https://github.com/AMDResearch/geometric-nn-ops), which is installed with openfold3.
 
 First, install PyTorch for ROCm and openfold3 (see [Installation](https://github.com/aqlaboratory/openfold-3/blob/main/docs/source/Installation.md)).
 Then enable the Triton kernels in your `runner.yml` using the provided [`triton.yml`](https://github.com/aqlaboratory/openfold-3/blob/main/examples/example_runner_yamls/triton.yml) example:
