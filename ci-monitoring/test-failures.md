@@ -1451,3 +1451,32 @@ All three tracked jobs (both Brev CUDA legs, AMD `rocm7`) ran clean tonight, end
 ### Assessment
 
 All three tracked jobs ran clean on the first main-branch change since 12-09 (PR #541, a docker-CPU-test-image-loading change with no bearing on the GPU integration jobs tracked here) — no code-regression signal. Both `stop-brev-runner` cleanup jobs succeeded on both legs, no orphaned-Brev-instance risk. The only incident tonight is the out-of-scope `rocm10` leg grazing its 60-minute cap with no diagnostic signature — this is a new shape for this leg (prior `rocm10` incidents in this log were `aws-capacity`, `runner-offline`, or `unclassified (log unavailable)`; tonight the log was fully available but simply doesn't name what was running when time ran out). **Flagged for a human:** check whether the `rocm10` suite's typical runtime has crept close to 60 minutes on its own (in which case the cap may need raising) or whether something genuinely hung after the last `PASSED`; the GitHub Actions web log viewer or a `workflow_dispatch` re-run with verbose pytest output would help confirm which.
+
+## 2026-12-17
+
+**Cause:** `unclassified` — the out-of-scope `test-pixi-amd (openfold3-rocm10)` leg concluded `cancelled`, hitting its `timeout-minutes: 60` cap mid-run for the second consecutive night, with no matching failure signature in the log. All three tracked jobs (both Brev CUDA legs, AMD `rocm7`) passed clean.
+
+- **Run ID:** [49966591310](https://github.com/aqlaboratory/openfold-3/actions/runs/49966591310) (run #461, primary nightly, schedule `17 3 * * *`)
+- **Branch:** main @ `c47466664cd360886525215fcd6156072ae0a50a` (unchanged since 12-16)
+
+### Cancelled jobs
+
+| Job | Job ID | Time | Notes |
+|-----|--------|------|-------|
+| `test-pixi-amd (openfold3-rocm10) / test-openfold-docker-pixi-amd` (out-of-scope leg) | 154039213028 | 04:14:40–05:15:01 (60m21s, ≥ 60m cap; "Run integration test" step) | **CANCELLED** — ran to its `timeout-minutes: 60` cap (`.github/workflows/ci-integration-test-pixi-amd-reusable.yml:30`). Last pytest line before the cancel is a plain `PASSED` at 05:14:46 (kernel-comparison suite), not an unresolved `test_inference_writes_outputs[msa-...]` case, and no `TimeoutError: MSA server` text is present, so `msa-hang` does not match despite the superficial shape (cancelled at cap, no verdict after). No `InsufficientInstanceCapacity` (`aws-capacity`), no CUDA-busy message (`gpu-unavailable`), job was never stuck `QUEUED` (`runner-offline`), no checkpoint/pickle error (`parameter-cache`), no build/push failure (`build-push`), no pytest `FAILED` line (`code` — can't apply to a cancelled, non-failed job). Classified `unclassified` per this log's rule. |
+
+### Passing jobs
+
+| Job | Status | Job ID | Duration |
+|-----|--------|--------|----------|
+| `test-pixi-cuda-brev (openfold3-cuda12) / start-brev-runner` | **success** | 154014398383 | 6m18s (03:19:06–03:25:24) |
+| `test-pixi-cuda-brev (openfold3-cuda13) / start-brev-runner` | **success** | 154014398309 | 6m40s (03:19:05–03:25:45) |
+| `test-pixi-cuda-brev (openfold3-cuda12) / test-openfold-docker-pixi` | **success** | 154017421936 | 49m17s (03:25:25–04:14:42) |
+| `test-pixi-cuda-brev (openfold3-cuda13) / test-openfold-docker-pixi` | **success** | 154017590380 | 43m08s (03:25:46–04:08:54) |
+| `test-pixi-cuda-brev (openfold3-cuda12) / stop-brev-runner` | **success** | 154039239651 | 6m03s (04:14:44–04:20:47) |
+| `test-pixi-cuda-brev (openfold3-cuda13) / stop-brev-runner` | **success** | 154036635094 | 6m08s (04:09:02–04:15:10) |
+| `test-pixi-amd (openfold3-rocm7) / test-openfold-docker-pixi-amd` | **success** | 154014397932 | 55m33s (03:19:05–04:14:38) |
+
+### Assessment
+
+All three tracked jobs ran clean, main unchanged at `c474666` since 12-16 — no code-regression signal. Both `stop-brev-runner` cleanup jobs succeeded on both legs, no orphaned-Brev-instance risk. The only incident tonight is the out-of-scope `rocm10` leg again grazing its 60-minute cap with no diagnostic signature, now for a second consecutive night (first on 12-16). **Flagged for a human:** this is no longer a one-off — check whether the `rocm10` suite's typical runtime has crept close to 60 minutes on its own (in which case the cap may need raising) or whether something is genuinely hanging after the last `PASSED` on both nights.

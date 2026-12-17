@@ -2548,3 +2548,30 @@ All three tracked jobs passed clean on the first commit change since 12-09 (`0e3
 | test-pixi-amd | **SKIPPED** | — | same guard |
 
 Expected skip on the secondary slot (intended for other repos, not `aqlaboratory/openfold-3`) — same pattern as every prior night in this log. Does not affect the day's coverage line above (based on the primary slot, run #459, per this log's established convention). Confirms the primary/secondary slot assignment fresh for tonight: `17 3 * * *` executed jobs (run #459), `17 4 * * *` had all jobs skipped (run #460) — consistent with every prior night in this log.
+
+## 2026-12-17
+
+### Run #461 — primary nightly (schedule `17 3 * * *`, main @ `c474666` (unchanged since run #459/460, 12-16), [49966591310](https://github.com/aqlaboratory/openfold-3/actions/runs/49966591310))
+
+| Job | State | Duration | Notes |
+|-----|-------|----------|-------|
+| test-pixi-cuda-brev (openfold3-cuda12) | **PASSED** | 49m17s | `test-openfold-docker-pixi` 03:25:25–04:14:42. `start-brev-runner` 03:19:06–03:25:24 (6m18s), `stop-brev-runner` 04:14:44–04:20:47 (6m03s), both clean. |
+| test-pixi-cuda-brev (openfold3-cuda13) | **PASSED** | 43m08s | `test-openfold-docker-pixi` 03:25:46–04:08:54. `start-brev-runner` 03:19:05–03:25:45 (6m40s), `stop-brev-runner` 04:09:02–04:15:10 (6m08s), both clean. |
+| test-pixi-amd (openfold3-rocm7) | **PASSED** | 55m33s | `test-openfold-docker-pixi-amd` 03:19:05–04:14:38. |
+
+**2026-12-17: 3/3 passed · 0 skipped · 0 queued · 0 need attention · 0 cleanup failure**
+
+rocm10 (informational, not in N/3): **CANCELLED** — hit its `timeout-minutes: 60` cap again (second consecutive night; `ci-integration-test-pixi-amd-reusable.yml` line 30). Job [154039213028](https://github.com/aqlaboratory/openfold-3/actions/runs/49966591310/job/154039213028) ran 04:14:40–05:15:01 (60m21s, ≥ cap) inside the "Run integration test" step. Last pytest line before the cancel is a plain `PASSED` at 05:14:46 (kernel-comparison suite), not an unresolved `msa-...` case, and no `TimeoutError: MSA server` text is present — `msa-hang` does not match. No `InsufficientInstanceCapacity` (rules out `aws-capacity`), no CUDA-busy message (`gpu-unavailable`), not stuck `QUEUED` (`runner-offline`), no checkpoint/pickle error (`parameter-cache`), no build/push failure (`build-push`), no pytest `FAILED` line (`code`). Classified **unclassified** per this log's rule — logged in `test-failures.md`.
+
+Both `stop-brev-runner` cleanup jobs succeeded clean tonight (durations above) — no cleanup failure, no orphaned-Brev-instance risk. `start-brev-runner` also succeeded both legs.
+
+All three tracked jobs passed clean, main unchanged at `c474666` since 12-16. Second consecutive night the out-of-scope `rocm10` leg has hit its 60-minute cap with no diagnostic signature in the log (after first doing so on 12-16) — flagged for a human to check whether the AMD box's `rocm10` suite now routinely runs long enough to graze the cap, since a one-off is now a short streak.
+
+### Run #462 — secondary nightly (schedule `17 4 * * *`, main @ `c474666` (unchanged), [49974866156](https://github.com/aqlaboratory/openfold-3/actions/runs/49974866156))
+
+| Job | State | Duration | Notes |
+|-----|-------|----------|-------|
+| test-pixi-cuda-brev | **SKIPPED** | — | `if:` guard: `github.event_name != 'schedule' \|\| (vars.RUN_NIGHTLY == 'true' && github.event.schedule == vars.NIGHTLY_CRON)` evaluated false on this slot (`17 4 * * *`) — job-level skip before matrix expansion |
+| test-pixi-amd | **SKIPPED** | — | same guard |
+
+Expected skip on the secondary slot (intended for other repos, not `aqlaboratory/openfold-3`) — same pattern as every prior night in this log. Does not affect the day's coverage line above (based on the primary slot, run #461, per this log's established convention). Confirms the primary/secondary slot assignment fresh for tonight: `17 3 * * *` executed jobs (run #461), `17 4 * * *` had all jobs skipped (run #462) — consistent with every prior night in this log.
