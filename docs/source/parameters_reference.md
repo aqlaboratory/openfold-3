@@ -43,7 +43,7 @@ Rerun `setup_openfold` after changing versions to ensure that the package has ac
 
 ## Which parameters is OpenFold3 using?
 
-If a specific parmater file path is provided, OpenFold3 will use that file. Otherwise, OpenFold3 will first check default directories for previously downloaded parameters. 
+If a specific parmater file path is provided, OpenFold3 will use that file. Otherwise, OpenFold3 will first check default directories for previously downloaded parameters.
 
 The following schematic describes the resolution of paths through searching default directories.
 ```{mermaid}

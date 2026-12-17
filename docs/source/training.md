@@ -41,7 +41,7 @@ Here's a minimal configuration for single-GPU training:
 ```yaml
 experiment_settings:
   mode: train
-  output_dir: ./test_train_output 
+  output_dir: ./test_train_output
   restart_checkpoint_path: last
 
 data_module_args:
@@ -67,7 +67,7 @@ checkpoint_config:
   save_top_k: -1
 
 model_update:
-  presets: 
+  presets:
     - train
   custom:
     architecture:
@@ -114,7 +114,7 @@ dataset_configs:
 dataset_paths:
   weighted-pdb:
     alignments_directory: none
-    alignment_db_directory: none 
+    alignment_db_directory: none
     alignment_array_directory: /shared/openfold3/pdb_training_set/alignment_arrays
     dataset_cache_file: /shared/openfold3/pdb_training_set/dataset_caches/training_cache_with_templates.json
     target_structures_directory: /shared/openfold3/pdb_training_set/preprocessed_pdb_data/standard/structure_files
@@ -128,7 +128,7 @@ dataset_paths:
 
   val-weighted-pdb:
     alignments_directory: none
-    alignment_db_directory: none 
+    alignment_db_directory: none
     alignment_array_directory: /shared/openfold3/pdb_training_set/alignment_arrays
     dataset_cache_file: /shared/openfold3/pdb_training_set/dataset_caches/validation_cache_with_templates.json
     target_structures_directory: /shared/openfold3/pdb_training_set/preprocessed_pdb_data/standard/structure_files
@@ -246,13 +246,13 @@ experiment_settings:
   restart_checkpoint_path: /path/to/pretrained.ckpt
 ```
 
-### 7.2 Inferencing on fine-tuning checkpoints 
+### 7.2 Inferencing on fine-tuning checkpoints
 
 The checkpoints are generated in a format that's not compatible with torch.load. You'll see this error
 
-> _pickle.UnpicklingError: Weights only load failed. This file can still be loaded, to do so you have two options, do those steps only if you trust the source of the checkpoint. 
+> _pickle.UnpicklingError: Weights only load failed. This file can still be loaded, to do so you have two options, do those steps only if you trust the source of the checkpoint.
 
-You can run a small utility script to get a functional checkpoint 
+You can run a small utility script to get a functional checkpoint
 
 ```bash
 python scripts/dev/convert_ckpt_to_ema_only.py <wandb_id>/checkpoints/<epoch>-<step_num>.ckpt inference.ckpt

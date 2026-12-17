@@ -7,7 +7,7 @@ This guide covers how to use OpenFold3 to make structure predictions.
 
 ## 1. Inference features
 
-OpenFold3 replicates the full set of input features described in the *AlphaFold3* publication. All features of AlphaFold3 are **fully implemented and supported in training**. We are actively working on integrating the same functionalities into the inference pipeline. 
+OpenFold3 replicates the full set of input features described in the *AlphaFold3* publication. All features of AlphaFold3 are **fully implemented and supported in training**. We are actively working on integrating the same functionalities into the inference pipeline.
 
 Below is the current status of inference feature support by molecule type:
 
@@ -156,17 +156,17 @@ This command uses the `run_openfold` binary, for which the source code is availa
 
 - `--runner-yaml` *(Path, optional, default = null)*
     - YAML config for full control over model and data parameters. See the {doc}`configuration reference <configuration_reference>` and [full configuration reference file](https://github.com/aqlaboratory/openfold-3/blob/main/examples/reference_full_config/full_config.yml) for all available options.
-    - See the {ref}`runner yaml section below for more information <33-customized-inference-settings-using-runneryml>` 
+    - See the {ref}`runner yaml section below for more information <33-customized-inference-settings-using-runneryml>`
 
-📝  *Notes*: 
+📝  *Notes*:
 - Only protein sequences are submitted to the ColabFold server so this mode only uses MSAs for protein chains.
 - All arguments can also be set via `runner_yaml`, but command-line flags take precedence and will override values specified in the YAML file (see [Customized Inference Settings](33-customized-inference-settings-using-runneryml) for details).
 
 
 #### 3.2.2 📂 Inference with Precomputed MSAs
-This mode allows inference using MSA files prepared manually or by external tools. We recommend this mode for high-throughput screeing applications where you want to run hundreds or thousands of predictions. See the {doc}`precomputed MSA documentation <precomputed_msa_how_to>` for a step-by-step tutorial, the {doc}`MSA generation guide <precomputed_msa_generation_how_to>` for using our MSA generation pipeline and the {doc}`precomputed MSA explanatory document <precomputed_msa_explanation>` for a more in-depth explanation on how precomputed MSA handling works. 
+This mode allows inference using MSA files prepared manually or by external tools. We recommend this mode for high-throughput screeing applications where you want to run hundreds or thousands of predictions. See the {doc}`precomputed MSA documentation <precomputed_msa_how_to>` for a step-by-step tutorial, the {doc}`MSA generation guide <precomputed_msa_generation_how_to>` for using our MSA generation pipeline and the {doc}`precomputed MSA explanatory document <precomputed_msa_explanation>` for a more in-depth explanation on how precomputed MSA handling works.
 
-An example query json with a sample of how the alignment directories can be formatted is available [here](https://huggingface.co/OpenFold/OpenFold3/tree/main/examples/multimer_precomputed_msa) 
+An example query json with a sample of how the alignment directories can be formatted is available [here](https://huggingface.co/OpenFold/OpenFold3/tree/main/examples/multimer_precomputed_msa)
 
 ```bash
 run_openfold predict \
@@ -212,7 +212,7 @@ For a complete reference of all available configuration options:
 
 The default settings of the model are defined in [`openfold3/projects/of3_all_atom/config/model_config.py`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/model_config.py#L87)
 
-The model parameters section of the configuration may by passing an update in the `runner.yml` under the `custom` field in `model_update`. See the [`cuequivariance.yml` example](https://github.com/aqlaboratory/openfold-3/blob/main/examples/example_runner_yamls/cuequivariance.yml) for one such update. 
+The model parameters section of the configuration may by passing an update in the `runner.yml` under the `custom` field in `model_update`. See the [`cuequivariance.yml` example](https://github.com/aqlaboratory/openfold-3/blob/main/examples/example_runner_yamls/cuequivariance.yml) for one such update.
 
 
 Note that CLI arguments take precedence over configuration file settings.
@@ -290,7 +290,7 @@ output_writer_settings:
 
 (output-model-embeddings)=
 #### 📦 Output single and pair model embeddings
-To save model embeddings, add the field `write_latent_outputs` to the `output_writer_settings` i.e.: 
+To save model embeddings, add the field `write_latent_outputs` to the `output_writer_settings` i.e.:
 ```yaml
 output_writer_settings:
   write_latent_outputs: True
@@ -305,7 +305,7 @@ For large inference jobs, especially jobs with many seeds, it is useful to skip 
 
 ```yaml
 output_writer_settings:
-  write_full_confidence_scores: False 
+  write_full_confidence_scores: False
 ```
 
 ---
@@ -440,7 +440,7 @@ template_preprocessor_settings:
 
 ---
 
-### 3.4 Customized ColabFold MSA Server Settings Using `runner.yml` 
+### 3.4 Customized ColabFold MSA Server Settings Using `runner.yml`
 
 All settings for the ColabFold server and outputs can be set under [`msa_computation_settings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/core/data/tools/colabfold_msa_server.py)
 
@@ -547,16 +547,16 @@ Each seed produces `l` (number of diffusion samples) structure predictions, and 
         ├── query_1_seed_42_sample_1_model.cif
         ├── query_1_seed_42_sample_1_confidences.json
         ├── query_1_seed_42_sample_1_confidences_aggregated.json
-        └── timing.json 
+        └── timing.json
 ```
 
 - `*_model.cif` (or `.pdb`): Final predicted 3D structure (with per-atom pLDDT in B-factor if `.pdb`).
-  
+
 - `*_confidences.json`: Per-atom confidence scores:
 
   - `plddt`: Predicted Local Distance Difference Test
-  
-  - `pae`: Predicted Aligned Error 
+
+  - `pae`: Predicted Aligned Error
 
   - `pde`: Predicted Distance Error
 
@@ -565,7 +565,7 @@ Each seed produces `l` (number of diffusion samples) structure predictions, and 
   - `avg_plddt` - Average pLDDT over structure
 
   - `gpde` - Global Predicted Distance Error (see AF3 SI Section 5.7 Eq. 16)
-  
+
   - `ptm` - Predicted TM score of a full complex (SI §5.9.1)
 
   - `iptm` - Interface variant of a predicted TM score of a full complex (SI §5.9.1)
@@ -577,9 +577,9 @@ Each seed produces `l` (number of diffusion samples) structure predictions, and 
   - `sample_ranking_score` - Weighted sum of `ptm`, `iptm`, `disorder`, `has_clash`. Used to rank predictions (SI §5.9.3, item 1)
 
   - `chain_ptm` - Per-chain predicted TM score (SI §5.9.1)
-  
+
   - `chain_pair_iptm` - Interface variant of predicted TM score of each chain pairs (SI §5.9.1, §5.9.3, item 3)
-  
+
   - `bespoke_iptm` - Average `chain_pair_iptm` between each chain of a pair and all other chains. Used to rank interface predictions (SI § 5.9.3, item 3)
 
 - `timing.json`: The runtime for the submitted query (s), not including the runtime for any MSA computations.
@@ -587,7 +587,7 @@ Each seed produces `l` (number of diffusion samples) structure predictions, and 
 
 ### 4.2 Processed MSAs (`main/` and `paired/`)
 Only created if `--use-msa-server=True`. <br/>
-Processed MSAs for each unique chain are saved as `.npz` files used to create input features for OpenFold3. 
+Processed MSAs for each unique chain are saved as `.npz` files used to create input features for OpenFold3.
 If a chain is reused across multiple queries, its MSA is only computed once and named after the first occurrence. This reduces the number of queries to the ColabFold server.
 
 
@@ -611,13 +611,13 @@ For a sequence with two representative chains, the final output directory would 
 ```
 
 
-If a query is a heteromeric protein complex (has at least two different protein chains) and `--use-msa-server` is enabled, **paired MSAs** are also generated. 
-If a set of chains with a specific stoichiometry is reused across multiple queries, for example if the same heterodimer is screened against multiple small molecule ligands, its set of paired MSAs is only computed once and named after the first occurrence. This reduces the number of queries to the ColabFold server. 
+If a query is a heteromeric protein complex (has at least two different protein chains) and `--use-msa-server` is enabled, **paired MSAs** are also generated.
+If a set of chains with a specific stoichiometry is reused across multiple queries, for example if the same heterodimer is screened against multiple small molecule ligands, its set of paired MSAs is only computed once and named after the first occurrence. This reduces the number of queries to the ColabFold server.
 
 ```bash
 <output_dir>/msas/<run-id>
  ├── paired
-    └── <hash of concatenation of sequences A and B> 
+    └── <hash of concatenation of sequences A and B>
         ├── <hash of sequence A>.npz
         └── <hash of sequence B>.npz
 ```
@@ -635,12 +635,12 @@ The mapping files describe the sequences and representative IDs in the saved MSA
 ```bash
 <output_dir>/msas/<run-id>
  ├── paired
-    └── <hash of concatenation of sequences A and B> 
+    └── <hash of concatenation of sequences A and B>
         ├── <hash of sequence A>.npz
         └── <hash of sequence B>.npz
 ```
 
-### 4.4 Query Metadata 
+### 4.4 Query Metadata
 There are several system-generated files that record the state of submitted inference job.
 
 - [Inference Query Set](441-inference-query-set-json) -- Input query and references to auxiliary files (e.g. MSA alignments and template files)
@@ -663,7 +663,7 @@ This file representing the full input query in a validated internal format defin
 
 - If `--use-templates=True`, automatically populates:
 
-  - `template_alignment_file_path`: Path to the preprocessed template cache entry `.npz` file used for template featurization. By default, template cache entries are automatically created in a short preprocessing step using the raw template alignment files provided under this same field and the template structures identified in the alignment. 
+  - `template_alignment_file_path`: Path to the preprocessed template cache entry `.npz` file used for template featurization. By default, template cache entries are automatically created in a short preprocessing step using the raw template alignment files provided under this same field and the template structures identified in the alignment.
 
   - `template_cif_paths`: List of paths to CIF template files when using {ref}`CIF direct template mode <inference-cif-direct-templates>`. This field is mutually exclusive with `template_alignment_file_path`.
 
@@ -698,9 +698,9 @@ When processing multimer inputs (e.g., hemoglobin α + β chains), OpenFold3 aut
 
 ### 4.5 Embeddings
 
-At inference you can instruct the model to produce the pair-rep and single-rep embeddings by {ref}`adjusting the output_writer_settings in your runner.yaml <output-model-embeddings>`. 
+At inference you can instruct the model to produce the pair-rep and single-rep embeddings by {ref}`adjusting the output_writer_settings in your runner.yaml <output-model-embeddings>`.
 
-This will cause the model to produce a `*_latent_output.pt`, which can be loaded like so and has the following shape. 
+This will cause the model to produce a `*_latent_output.pt`, which can be loaded like so and has the following shape.
 
 ```python
 output = torch.load("*_latent_output.pt")
