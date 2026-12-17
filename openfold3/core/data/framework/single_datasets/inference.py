@@ -92,6 +92,7 @@ class InferenceDataset(Dataset):
         self.query_cache = self.query_set.queries
 
         self.seeds: list = dataset_config.seeds
+        self.skip_datapoints = set(dataset_config.skip_datapoints)
         self.world_size = world_size
 
         # Main alignments
@@ -150,7 +151,12 @@ class InferenceDataset(Dataset):
         )
 
         qid_values, seed_values = zip(
-            *[(q, s) for q, s in itertools.product(qids, self.seeds)], strict=True
+            *[
+                (q, s)
+                for q, s in itertools.product(qids, self.seeds)
+                if (q, s) not in self.skip_datapoints
+            ],
+            strict=True,
         )
 
         _datapoint_cache = pd.DataFrame(

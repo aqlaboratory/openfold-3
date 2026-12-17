@@ -294,6 +294,8 @@ class InferenceJobConfig(BaseModel):
     template: TemplateSettings = TemplateSettings()
     template_preprocessor_settings: TemplatePreprocessorSettings
     pocket_sampling: PocketSamplingSettings = PocketSamplingSettings()
+    # (query_id, seed) pairs that are not predicted, e.g. already completed seeds
+    skip_datapoints: list[tuple[str, int]] = []
 
 
 class InferenceDatasetSpec(DatasetSpec):

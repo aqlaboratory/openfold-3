@@ -310,6 +310,22 @@ output_writer_settings:
 
 ---
 
+(resume-interrupted-run)=
+#### ⏯️ Resume an interrupted run
+To resume an interrupted run, rerun it with the same configuration and output directory, and enable `skip_existing`:
+```yaml
+experiment_settings:
+  skip_existing: true
+```
+
+A seed of a query counts as completed if a structure file exists for each of its diffusion samples. Completed seeds are not predicted again, and queries whose seeds have all completed are skipped entirely. The outputs of a seed are written only after its prediction has finished, so an interrupted seed usually leaves no files and is simply predicted again. The seeds and the number of diffusion samples must match the original run, otherwise no seed is recognised as completed.
+
+The run-level files `experiment_config.json`, `model_config.json`, `inference_query_set.json` and `summary.txt` are overwritten by the resumed run and describe only that run.
+
+With the default settings, the features for a seed do not depend on which other seeds are predicted in the same run. With `dataset_config_kwargs.msa.subsample_main: true` or `dataset_config_kwargs.template.take_top_k: false`, the resumed seeds can differ slightly from the result of an uninterrupted run.
+
+---
+
 (inference-low-memory-mode)=
 #### 🧠 Low Memory Mode
 To run inference on larger queries to run on limited memory, add the following to apply the [model presets](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/model_setting_presets.yml) to run in low memory mode.
