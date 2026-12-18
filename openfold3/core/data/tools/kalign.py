@@ -20,7 +20,7 @@ import kalign
 @lru_cache(maxsize=512)
 def _run_kalign_cached(sequences: tuple[str, ...]) -> str:
     """Wrapper around kalign.align with caching."""
-    return kalign.align(list(sequences))
+    return kalign.align(list(sequences), seq_type="protein")
 
 
 def run_kalign(
@@ -32,7 +32,7 @@ def run_kalign(
         sequences (list[str]):
             Sequences to be aligned. In the template pipeline,
             the first sequence is the query, and the rest are templates
-            sequences to be realigned to it from hmmsearch.
+            sequences to be realigned to it from hmmsearch. Aligned as protein.
     Returns:
         list:
             The aligned sequences as a list of strings.

@@ -21,9 +21,16 @@ The main sections of the dataset configuration are:
 - Loss
 """
 
+from datetime import date
 from typing import Annotated
 
-from pydantic import BaseModel, BeforeValidator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    Field,
+    NonNegativeInt,
+    PositiveInt,
+)
 from pydantic import ConfigDict as PydanticConfigDict
 
 from openfold3.core.config.config_utils import _convert_molecule_type
@@ -119,14 +126,91 @@ class MSASettings(BaseModel):
     paired_msa_order: list = ["colabfold_paired"]
 
 
+class TemplateFilterConfig(BaseModel):
+    """Which hit rows of a template alignment are usable templates.
+
+    The field names match the hit filter's runtime settings
+    (``TemplateHitFilterSettings``), which are built from this section.
+
+    Attributes:
+        max_subsequence_ratio (float | None):
+            Reject a hit whose residues are an exact substring of the query and cover
+            more than this fraction of it. None disables the check.
+        min_hit_length (int | None):
+            Reject a hit with fewer residues. None disables the check.
+        min_resolved_fraction (float):
+            Keep a hit only if at least one of its aligned template residues is
+            resolved and the resolved ones are at least this fraction of them. 0 keeps
+            every hit with one resolved aligned residue.
+        min_align_ratio (float | None):
+            Reject a hit whose aligned residues are at most this fraction of the query
+            length. None disables the check.
+    """
+
+    model_config = PydanticConfigDict(extra="forbid")
+
+    max_subsequence_ratio: float | None = Field(default=0.95, gt=0.0, le=1.0)
+    min_hit_length: NonNegativeInt | None = 10
+    min_resolved_fraction: float = Field(default=0.10, ge=0.0, le=1.0)
+    min_align_ratio: float | None = Field(default=0.1, ge=0.0, le=1.0)
+
+
+class TemplateCacheSettings(BaseModel):
+    """Per-worker cache of the template selection.
+
+    The cache only memoizes results, so the selected templates do not depend on this
+    setting. A size of 0 turns the cache off.
+
+    Attributes:
+        template_chain_cache_max_bytes (int):
+            Byte bound of the per-worker cache of parsed template chains. Off for
+            training; 512 MiB by default at inference.
+    """
+
+    model_config = PydanticConfigDict(extra="forbid")
+
+    template_chain_cache_max_bytes: NonNegativeInt = 0
+
+
 class TemplateSettings(BaseModel):
-    """Settings for processing Template features."""
+    """Settings for selecting and processing template features.
+
+    Release dates are inclusive: a template released on or before the cutoff is kept,
+    where the cutoff is the earlier of ``max_release_date`` and the query release date
+    minus ``min_release_date_diff_days``. Either part can be unset.
+
+    Attributes:
+        n_templates (int):
+            Number of template slots per chain.
+        take_top_k (bool):
+            Whether to use the first ``n_templates`` selected templates instead of a
+            random draw.
+        min_n_tokens_per_chain (int):
+            Minimum number of tokens of a chain in the crop for it to get templates.
+        max_hits (int):
+            Number of templates selected per chain, from which the random draw is
+            made.
+        max_release_date (date | None):
+            Latest release date of a template. None sets no fixed date.
+        min_release_date_diff_days (int | None):
+            Minimum number of days between a template's release date and the query's.
+            Needs a query release date, so it only applies to PDB training datasets.
+        filter (TemplateFilterConfig):
+            Which hit rows are usable templates.
+        cache (TemplateCacheSettings):
+            Per-worker cache.
+    """
 
     model_config = PydanticConfigDict(extra="forbid")
 
     n_templates: int = 4
     take_top_k: bool = False
     min_n_tokens_per_chain: int = 5
+    max_hits: PositiveInt = 20
+    max_release_date: date | None = None
+    min_release_date_diff_days: NonNegativeInt | None = None
+    filter: TemplateFilterConfig = TemplateFilterConfig()
+    cache: TemplateCacheSettings = TemplateCacheSettings()
 
 
 # The settings classes below with different defaults are subclasses rather than

@@ -17,7 +17,7 @@
 import dataclasses
 import logging
 import pickle as pkl
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +27,7 @@ from biotite.structure import AtomArray
 from biotite.structure.io.pdbx import CIFFile
 
 from openfold3.core.data.io.structure.atom_array import read_atomarray_from_npz
+from openfold3.core.data.io.structure.ccd_sqlite import CCDLike
 from openfold3.core.data.io.structure.cif import SkippedStructure, parse_mmcif
 from openfold3.core.data.primitives.featurization.structure import get_token_starts
 from openfold3.core.data.primitives.quality_control.logging_utils import (
@@ -47,6 +48,56 @@ from openfold3.core.data.resources.residues import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+@dataclasses.dataclass(frozen=True, slots=True, eq=False)
+class TemplateCandidate:
+    """A template chain selected for a query chain, with its residue map.
+
+    Produced by the template hit filter from one alignment row, or by CIF-direct from
+    a user-supplied structure file. Several candidates can share a ``template_id``
+    (one per domain row of the same chain); ``uid`` is unique within a candidate
+    list. ``template_id`` is never parsed back into its parts.
+
+    Attributes:
+        template_id (str):
+            ``f"{pdb_id}_{label_chain_id}"``, the stem of the chain's structure array.
+            CIF-direct: ``f"{cif_stem}_{label_chain_id}"``.
+        pdb_id (str):
+            PDB ID of the template entry; CIF-direct: the CIF file stem.
+        auth_chain_id (str):
+            Author chain ID (``""`` for CIF-direct).
+        label_chain_id (str):
+            Label chain ID.
+        row_index (int):
+            1-based position of the hit row in its alignment; CIF-direct: 1-based
+            position of the file in the query's template CIF paths.
+        release_date (date | None):
+            Release date of the template entry; None only for CIF-direct.
+        idx_map (np.ndarray):
+            Read-only ``(n, 2)`` int64 array, ``n >= 1``, of 1-based ``(query residue
+            ID, template residue ID)`` pairs, strictly increasing in both columns.
+        hit_name (str):
+            Name of the hit row (CIF-direct: ``"<file name>:<label chain>"``); for
+            logs only.
+        cif_path (Path | None):
+            The structure file of a CIF-direct candidate.
+    """
+
+    template_id: str
+    pdb_id: str
+    auth_chain_id: str
+    label_chain_id: str
+    row_index: int
+    release_date: date | None
+    idx_map: np.ndarray
+    hit_name: str = ""
+    cif_path: Path | None = None
+
+    @property
+    def uid(self) -> str:
+        """Unique key of the candidate within its list."""
+        return f"{self.template_id}#{self.row_index}"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -437,7 +488,7 @@ def clean_template_atom_array(
     atom_array_template_assembly: AtomArray,
     cif_file: CIFFile,
     template_chain_id: str | None,
-    ccd: CIFFile,
+    ccd: CCDLike,
 ) -> AtomArray:
     """Cleans up the template atom array for the given chain.
 
@@ -450,8 +501,8 @@ def clean_template_atom_array(
             The parsed CIF file of the template structure.
         template_chain_id (str):
             The chain ID of the template chain.
-        ccd (CIFFile):
-            The parsed CCD file.
+        ccd (CCDLike):
+            The CCD.
 
     Returns:
         AtomArray:
@@ -469,10 +520,18 @@ def clean_template_atom_array(
     atom_array_template = remove_waters(atom_array_template)
     atom_array_template = remove_hydrogens(atom_array_template)
     atom_array_template = remove_non_CCD_atoms(atom_array_template, ccd)
-    # TODO: add flag to turn off atom check assert/error when introduced
-    atom_array_template = add_unresolved_atoms(
-        atom_array_template, get_cif_block(cif_file), ccd
-    )
+    # A chain left without atoms is returned empty; callers leave such chains out
+    if len(atom_array_template) == 0:
+        return atom_array_template
+    # A file without entity_poly_seq (a predicted model) is taken as fully modeled
+    cif_block = get_cif_block(cif_file)
+    if "entity_poly_seq" in cif_block:
+        # TODO: add flag to turn off atom check assert/error when introduced
+        atom_array_template = add_unresolved_atoms(
+            atom_array_template,
+            cif_block,
+            ccd,  # type: ignore[arg-type]  # only indexed as ccd[comp_id]
+        )
 
     return atom_array_template
 

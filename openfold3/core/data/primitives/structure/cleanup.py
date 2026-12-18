@@ -26,8 +26,8 @@ from biotite.structure import (
     BondType,
     index_distance,
 )
-from biotite.structure.io.pdbx import CIFFile
 
+from openfold3.core.data.io.structure.ccd_sqlite import CCDLike
 from openfold3.core.data.primitives.structure.component import find_cross_chain_bonds
 from openfold3.core.data.primitives.structure.interface import (
     chain_paired_interface_atom_iter,
@@ -530,7 +530,7 @@ def remove_clashing_chains(
 
 
 def get_res_atoms_in_ccd_mask(
-    res_atom_array: AtomArray | AtomArrayView, ccd: CIFFile
+    res_atom_array: AtomArray | AtomArrayView, ccd: CCDLike
 ) -> np.ndarray:
     """Returns a mask for atoms in a residue that are present in the CCD
 
@@ -538,7 +538,7 @@ def get_res_atoms_in_ccd_mask(
         res_atom_array:
             AtomArray or AtomArrayView containing the atoms of a single residue
         ccd:
-            CIFFile containing the parsed Chemical Component Dictionary (components.cif)
+            The Chemical Component Dictionary (CCD)
 
     Returns:
         Mask for atoms in the residue that are present in the CCD
@@ -570,7 +570,7 @@ def get_res_atoms_in_ccd_mask(
     return mask
 
 
-def check_ligand_atoms_in_ccd(atom_array: AtomArray[Any], ccd: CIFFile) -> None:
+def check_ligand_atoms_in_ccd(atom_array: AtomArray[Any], ccd: CCDLike) -> None:
     """Raises if a ligand has atoms that are not in the CCD entry of its residue name.
 
     Ligands are matched to the CCD by residue name only. `remove_non_CCD_atoms` then
@@ -628,7 +628,7 @@ def check_ligand_atoms_in_ccd(atom_array: AtomArray[Any], ccd: CIFFile) -> None:
 
 
 @return_on_empty_atom_array
-def remove_non_CCD_atoms(atom_array: AtomArray, ccd: CIFFile) -> AtomArray:
+def remove_non_CCD_atoms(atom_array: AtomArray, ccd: CCDLike) -> AtomArray:
     """Removes atoms that are not present in the CCD residue definition
 
     Follows 2.5.4 of the AlphaFold3 SI and removes all atoms that do not appear in the
@@ -638,7 +638,7 @@ def remove_non_CCD_atoms(atom_array: AtomArray, ccd: CIFFile) -> AtomArray:
         atom_array:
             AtomArray containing the structure to remove non-CCD atoms from
         ccd:
-            CIFFile containing the parsed CCD (components.cif)
+            The CCD
 
     Returns:
         AtomArray with all atoms not present in the CCD removed
@@ -669,7 +669,7 @@ def remove_non_CCD_atoms(atom_array: AtomArray, ccd: CIFFile) -> AtomArray:
 
 
 @return_on_empty_atom_array
-def canonicalize_atom_order(atom_array: AtomArray, ccd: CIFFile) -> AtomArray:
+def canonicalize_atom_order(atom_array: AtomArray, ccd: CCDLike) -> AtomArray:
     """Canonicalizes the order of atoms in the AtomArray by the CCD order.
 
     This function sorts the atoms in the AtomArray based on the order of atoms for the
@@ -680,9 +680,8 @@ def canonicalize_atom_order(atom_array: AtomArray, ccd: CIFFile) -> AtomArray:
     Args:
         atom_array (AtomArray):
             AtomArray containing the structure to canonicalize the atom order for.
-        ccd (CIFFile):
-            A parsed CIFFile containing the Chemical Component Dictionary
-            (components.cif).
+        ccd (CCDLike):
+            The Chemical Component Dictionary (CCD).
 
     Returns:
         AtomArray with the atoms sorted in the canonical CCD order.
