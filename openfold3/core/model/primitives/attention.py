@@ -28,10 +28,17 @@ import warnings
 
 import torch
 import torch.nn as nn
+from geometric_nn_ops_torch.triangle import (
+    triangle_attention as geometric_nn_ops_triangle_attention,
+)
 from ml_collections import ConfigDict
 
 import openfold3.core.config.default_linear_init_config as lin_init
 from openfold3.core.kernels.cueq_utils import is_cuequivariance_available
+from openfold3.core.kernels.triton_utils import (
+    TRITON_UNAVAILABLE_ERROR,
+    is_triton_installed,
+)
 from openfold3.core.model.primitives.linear import Linear
 from openfold3.core.utils.checkpointing import get_checkpoint_fn
 from openfold3.core.utils.device_utils import autocast_device_type
@@ -50,23 +57,16 @@ if deepspeed_is_installed:
 if ds4s_is_installed:
     from deepspeed.ops.deepspeed4science import DS4Sci_EvoformerAttention
 
-try:
-    from openfold3.core.kernels.triton.evoformer import (
-        TritonEvoformer,
-        TritonEvoformerDynamic,
-    )
-except ImportError:
-    TritonEvoformer = None
-    TritonEvoformerDynamic = None
-
-TRITON_AVAILABLE = TritonEvoformer is not None
+triton_is_installed = is_triton_installed()
 
 cueq_is_installed = is_cuequivariance_available()
 if cueq_is_installed:
     from cuequivariance_ops_torch.triangle_attention import (
         CUEQ_TRIATTN_FALLBACK_THRESHOLD,
     )
-    from cuequivariance_torch.primitives.triangle import triangle_attention
+    from cuequivariance_torch.primitives.triangle import (
+        triangle_attention as cueq_triangle_attention,
+    )
 
     def cueq_would_fall_back(n_token: int, hidden_dim: int, dtype: torch.dtype):
         # for q_x, dimension -2 is the context length
@@ -84,28 +84,6 @@ if cueq_is_installed:
 
 DEFAULT_LMA_Q_CHUNK_SIZE = 1024
 DEFAULT_LMA_KV_CHUNK_SIZE = 4096
-
-# Cache of all-zero pair-bias tensors used when the Triton kernel requires a pair_bias
-# argument but the caller has none (e.g. MSA column attention). Keyed by
-# (device_str, dtype, B, H, L) so tensors are never reused across incompatible shapes.
-_ZERO_PAIR_BIAS_CACHE: dict = {}
-
-
-def _get_zero_pair_bias(
-    device: torch.device, dtype: torch.dtype, B: int, H: int, L: int
-) -> torch.Tensor:
-    """Return a cached [B, 1, H, L, L] zero tensor, allocating only on first call"""
-    key = (str(device), dtype, int(B), int(H), int(L))
-    t = _ZERO_PAIR_BIAS_CACHE.get(key)
-    if t is None or t.shape != (B, 1, H, L, L):
-        t = torch.zeros((B, 1, H, L, L), device=device, dtype=dtype)
-        _ZERO_PAIR_BIAS_CACHE[key] = t
-    return t
-
-
-def clear_zero_pair_bias_cache():
-    """Clear the cached zero pair-bias tensors."""
-    _ZERO_PAIR_BIAS_CACHE.clear()
 
 
 @torch.jit.ignore
@@ -430,7 +408,6 @@ class Attention(nn.Module):
             ),
         )
 
-        # cuequivariance kernel takes precedence over use_deepspeed_evo_attention
         if use_cueq_triangle_kernels:
             if not cueq_is_installed:
                 raise ValueError(
@@ -447,14 +424,9 @@ class Attention(nn.Module):
                 )
             o = _deepspeed_evo_attn(q, k, v, biases)
         elif use_triton_triangle_kernels:
-            if not TRITON_AVAILABLE or TritonEvoformer is None:
-                raise RuntimeError(
-                    "Triton kernels requested (use_triton_triangle_kernels=True) "
-                    "but openfold3.core.kernels.triton is not available. "
-                    "Ensure the package is installed with Triton support."
-                )
-            o = _triton_evo_attn(q, k, v, biases)
-
+            if not triton_is_installed:
+                raise RuntimeError(TRITON_UNAVAILABLE_ERROR)
+            o = _triton_triangle_attn(q, k, v, biases)
         elif use_lma:
             biases = [
                 b.expand(b.shape[:-2] + (q_x.shape[-2],) + (kv_x.shape[-2],))
@@ -614,14 +586,14 @@ def _deepspeed_evo_attn(
 
 
 @torch.compiler.disable
-def _triton_evo_attn(
+def _triton_triangle_attn(
     q: torch.Tensor,
     k: torch.Tensor,
     v: torch.Tensor,
     biases: list[torch.Tensor],
-):
+) -> torch.Tensor:
     """
-    Compute attention using the Triton EvoformerAttention kernel.
+    Compute attention using the geometric-nn-ops Triton triangle-attention kernel.
 
     Args:
         q:
@@ -631,50 +603,30 @@ def _triton_evo_attn(
         v:
             [*, H, V, C_hidden] value data
         biases:
-            List of biases that broadcast to [*, H, Q, K]
+            ``[mask_bias]`` or ``[mask_bias, triangle_bias]``: additive biases
+            (0 = keep, -inf = mask) that broadcast to [*, H, Q, K]
     """
+    if len(biases) not in (1, 2):
+        raise ValueError("use_triton_triangle_kernels requires one or two bias terms")
+    mask_bias = biases[0]
+    pair_bias = biases[1] if len(biases) == 2 else None
 
-    def reshape_dims(x):
-        no_batch_dims = len(x.shape[:-3])
-        if no_batch_dims < 2:
-            return x.reshape(*((1,) * (2 - no_batch_dims) + x.shape))
-        if no_batch_dims > 2:
-            return x.reshape(*((x.shape[0], -1) + x.shape[-3:]))
-        return x
-
-    # [*, Q/K, H, C_hidden]
+    # [*, H, Q/K, C_hidden] -> [*, Q/K, H, C_hidden], the layout the kernel expects
     q = q.transpose(-2, -3)
     k = k.transpose(-2, -3)
     v = v.transpose(-2, -3)
 
-    # Reshape to [B, N_seq, N_res, H, C_hidden] as required by the kernel.
-    orig_shape = q.shape
-    if len(orig_shape[:-3]) != 2:
-        q = reshape_dims(q)
-        k = reshape_dims(k)
-        v = reshape_dims(v)
-        biases = [reshape_dims(b) for b in biases]
+    # Convert additive mask (0 = keep, -inf = mask) to boolean (True = keep).
+    mask = mask_bias == 0
 
-    # When there is no pair bias (e.g. MSA column attention), pass a zero tensor
-    # and set HAS_PAIR_BIAS=False so the kernel skips all pair_bias loads.
-    has_pair_bias = len(biases) == 2
-    if not has_pair_bias:
-        Batch, N_seq, N_res, Head, Dim = q.shape
-        biases.append(_get_zero_pair_bias(q.device, q.dtype, Batch, Head, N_res))
-
-    # Kernel runs bf16/fp16/fp32 natively (fp32 accumulators); pass through as-is.
     # Opt-in variable-shape entry point: one Triton compile across all sequence
     # lengths (for variable-size / cold-cache callers, e.g. variable inference).
     # Off by default; the specialized kernel stays the default everywhere else.
-    _kernel = (
-        TritonEvoformerDynamic
-        if os.environ.get("OF3_TRITON_DYNAMIC_SHAPES") == "1"
-        else TritonEvoformer
-    )
-    o = _kernel(q, k, v, biases[0], biases[1], has_pair_bias)
+    dynamic = os.environ.get("OF3_TRITON_DYNAMIC_SHAPES") == "1"
 
-    o = o.reshape(orig_shape)
-    return o
+    return geometric_nn_ops_triangle_attention(
+        q, k, v, bias=pair_bias, mask=mask, dynamic=dynamic
+    )
 
 
 def _lma(
@@ -803,7 +755,9 @@ def _cueq_triangle_attn(q, k, v, biases, scale):
         mask_bias = mask_bias == 0
 
     # At this point all tensors are 5D with the shapes expected by the kernel.
-    o = triangle_attention(q, k, v, bias=triangle_bias, mask=mask_bias, scale=scale)
+    o = cueq_triangle_attention(
+        q, k, v, bias=triangle_bias, mask=mask_bias, scale=scale
+    )
 
     # Undo the promotions in reverse order.
     if len(q.shape) == 4:

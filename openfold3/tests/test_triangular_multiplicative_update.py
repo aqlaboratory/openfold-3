@@ -109,7 +109,7 @@ def test_forward_raises_clear_error_when_triton_unavailable(
 
     with (
         patch(
-            "openfold3.core.model.layers.triangular_multiplicative_update.TRITON_AVAILABLE",
+            "openfold3.core.model.layers.triangular_multiplicative_update.triton_is_installed",
             False,
         ),
         torch.no_grad(),

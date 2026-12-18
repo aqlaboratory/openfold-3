@@ -49,6 +49,8 @@ dependencies = [
     "tqdm",
     "typing-extensions",
     "lmdb",
+    # TODO: back to geometric-nn-ops-torch>=0.2 once it is on PyPI.
+    "geometric-nn-ops-torch @ https://github.com/AMDResearch/geometric-nn-ops/archive/d06374537bdcfa6db7ad746a854eaee7fc1d00d4.tar.gz",
 ]
 
 optional-dependencies.dev = [
@@ -179,10 +181,6 @@ extend-safe-fixes = ["UP006"]
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
-
-[tool.ruff.lint.flake8-tidy-imports.banned-api]
-# Without an explicit setting, tl.dot silently uses tf32 where supported.
-"triton.language.dot".msg = "use `tl_dot` from `openfold3.core.kernels.triton.dot_precision`, which requires `input_precision`."
 
 [tool.ruff.lint.per-file-ignores]
 "**/tests/**" = ["E501"]
