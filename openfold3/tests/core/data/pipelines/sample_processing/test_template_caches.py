@@ -216,6 +216,36 @@ def test_candidates_follow_the_cutoff_and_the_structure_mode(reps):
     assert len(with_cif.candidates) == 30
 
 
+def test_chains_of_one_entry_count_as_one_template_when_they_align_alike(tmp_path):
+    """The chains of a homodimer template are one template, not two.
+
+    An entry's chains are separate rows of a hit table, named by author chain ID.
+    Chains of one entity align the same way, so they hold the same template letter
+    at every query position and the first of them stands for all; a chain of
+    another entity differs and is a template of its own.
+    """
+    query = AMINO * 2
+    homodimer = query[:30]
+    other_entity = "W" + query[1:30]
+    rows, records = [], []
+    for chain, sequence in (("A", homodimer), ("B", homodimer), ("C", other_entity)):
+        rows.append(
+            (
+                f"1hom_{chain}/1-{len(sequence)}",
+                f"mol:protein length:{len(sequence)}",
+                sequence + "-" * (len(query) - len(sequence)),
+            )
+        )
+        records.append(make_metadata("1hom", chain, chain, sequence, entity_id=1))
+    root = tmp_path / "alignments"
+    _write_rep(root, "rep", query, rows)
+    provider = _provider(root, metadata_sqlite(tmp_path, records))
+
+    result = provider.get_candidate_result(ChainTemplateInput("rep"), None, 20)
+
+    assert [c.template_id for c in result.candidates] == ["1hom_A", "1hom_C"]
+
+
 def test_metadata_indices_are_looked_up_in_order(tmp_path):
     query, rows, records = _alignment(3, 3)
     root = tmp_path / "alignments"

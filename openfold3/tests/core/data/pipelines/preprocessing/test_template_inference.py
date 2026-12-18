@@ -71,6 +71,9 @@ from openfold3.tests.utils.template_helpers import (
 
 GAP = RESTYPE_INDEX_3["GAP"]
 MMCIFS = Path(openfold3.__file__).parent / "tests" / "test_data" / "mmcifs"
+#: Chain A of 1kd8, and how far a copy of it is moved to tell the two apart
+KD8_CHAIN_A = "EVKQLEAEVEEIESEVWHLENEVARLEKENAECEA"
+SHIFT = 5.0
 # InferenceJobConfig.template is typed as the inference subclass, so a plain
 # TemplateSettings instance is rejected even when its values are the same
 TEMPLATE = InferenceTemplateSettings(
@@ -632,3 +635,69 @@ def test_cif_direct_explicit_mode_validation(template_ccd_sqlite):
         pytest.raises(ValueError, match="no residue of chain 'B' .* aligns"),
     ):
         ti.validate_cif_direct_explicit(chain("B"), ccd, ccd.letters)
+
+
+def _with_shifted_coordinates(source: Path, destination: Path) -> Path:
+    """A copy of a template structure with every other atom moved 5 A along x.
+
+    The copy holds the same chains and sequences, so it is selected the same way;
+    only its coordinates differ from the file the fixture directory holds.
+    """
+    import biotite.structure.io.pdbx as pdbx
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    cif = pdbx.CIFFile.read(source)
+    x = cif.block["atom_site"]["Cartn_x"].as_array(float)
+    x[::2] += SHIFT
+    cif.block["atom_site"]["Cartn_x"] = pdbx.CIFColumn(pdbx.CIFData(x))
+    cif.write(destination)
+    return destination
+
+
+def _cif_direct_features(tmp_path, ccd_path, cif_path):
+    """Template features of a query whose templates are the chains of one file."""
+    query_set = _query_set(
+        sequence=KD8_CHAIN_A,
+        template_cif_paths=[str(cif_path)],
+        template_cif_chain_ids=["A"],
+    )
+    # The fixture mmCIF directory holds the deposited 1kd8.cif
+    tps = _tps(tmp_path / str(cif_path.name), structure_directory=MMCIFS)
+    dataset = _dataset(query_set, tps, ccd_path)
+    atom_array = make_query_atom_array({"A": KD8_CHAIN_A})
+    return dataset.create_template_features(
+        query_set.queries["q"], atom_array, len(np.unique(atom_array.token_id))
+    )
+
+
+@pytest.mark.parametrize(
+    "name", ["1kd8.cif", "not_a_pdb_id.cif"], ids=["pdb_id_name", "other_name"]
+)
+def test_cif_direct_templates_come_from_the_given_file(
+    tmp_path, template_ccd_sqlite, name
+):
+    """The coordinates of a directly given template are the given file's.
+
+    Regression test for #406: the template was loaded from
+    ``<structure directory>/<file name>`` instead, and downloaded when that file
+    was absent, so an edited or undeposited structure was silently replaced by the
+    entry of the same name, and a file whose name is not a PDB ID was dropped.
+
+    The query names a copy of 1kd8 with shifted coordinates, while the fixture
+    mmCIF directory holds the deposited file under the same name.
+    """
+    shifted = _with_shifted_coordinates(MMCIFS / "1kd8.cif", tmp_path / "given" / name)
+
+    features = _cif_direct_features(tmp_path, template_ccd_sqlite, shifted)
+    deposited = _cif_direct_features(tmp_path, template_ccd_sqlite, MMCIFS / "1kd8.cif")
+
+    mask = features["template_pseudo_beta_mask"].numpy().astype(bool)
+    assert mask.any(), "the given template was dropped"
+    coords = features["template_pseudo_beta_coords"].numpy()[mask]
+    deposited_coords = deposited["template_pseudo_beta_coords"].numpy()[mask]
+
+    # Every coordinate is the deposited one or the deposited one plus the shift
+    difference = np.abs(coords - deposited_coords)
+    moved = np.isclose(difference, SHIFT, atol=1e-3)
+    assert moved.any(), "the deposited file's coordinates were used"
+    assert np.all(moved | np.isclose(difference, 0.0, atol=1e-3))
