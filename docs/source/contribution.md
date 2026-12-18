@@ -1,6 +1,6 @@
 # OpenFold Contributor’s Guide
 
-Thank you for taking the time to learn how to contribute to OpenFold\! OpenFold thrives on community contributions; we welcome high quality contributions from everyone that wants to help develop with OpenFold.
+Thank you for taking the time to learn how to contribute to OpenFold! OpenFold thrives on community contributions; we welcome high quality contributions from everyone that wants to help develop with OpenFold.
 
 ## How to make a contribution
 
@@ -62,7 +62,8 @@ To make a contribution, you should first set up your repository, then submit a p
       ```
    ````
 
-2. Write the changes you want to make. See [\#good-first-issues](https://github.com/aqlaboratory/openfold-3/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22good%20first%20issue%22) for some ideas of where to start.
+2. Write the changes you want to make. See [#good-first-issues](https://github.com/aqlaboratory/openfold-3/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22good%20first%20issue%22) for some ideas of where to start.
+
 3. Test your changes
 
    ````{admonition} Instructions
@@ -85,19 +86,19 @@ To make a contribution, you should first set up your repository, then submit a p
 
 4. Format the changes. In the OpenFold project, we use Ruff as our Linting tool. You can run Ruff in the same environment with.
 
-    **Pixi:**
+   **Pixi:**
 
-    ```shell
-    pixi run -e openfold3-base ruff format && pixi run -e openfold3-base ruff check --fix
-    ```
+   ```shell
+   pixi run -e openfold3-base ruff format && pixi run -e openfold3-base ruff check --fix
+   ```
 
-    **pip:**
+   **pip:**
 
-    ```shell
-    ruff format && ruff check --fix
-    ```
+   ```shell
+   ruff format && ruff check --fix
+   ```
 
-    If you changed any markdown files (e.g. the documentation), also run `mdformat .` (`pixi run -e openfold3-base mdformat .` with pixi). `ruff format` formats the Python code blocks in markdown files, and mdformat formats the rest.
+   If you changed any markdown files (e.g. the documentation), also run `mdformat .` (`pixi run -e openfold3-base mdformat .` with pixi). `ruff format` formats the Python code blocks in markdown files, and mdformat formats the rest.
 
 5. Open a Pull Request (PR) with your change. See this developer’s guide for making a [PR from your fork of the repo](https://www.contribution-guide.org/#preparing-your-fork).
 
@@ -114,9 +115,11 @@ OpenFold has a small core development team, with finite time for code review and
 To help us conserve our resources, we ask contributors to meet coding standards and engage fully in code reviews. The following guidelines are some steps towards this goal. As the field of AI contribution develops, we may review and edit these guidelines.
 
 - ***All contributions, AI generated or not, are the responsibility of the human contributor.***
+
   - Fully understand and review any LLM generated content before submitting PRs / issues. Check if the output makes sense, if the changes work as you anticipated. Provide examples of the test examples that demonstrate your code is working.
 
 - **Issues and Pull Requests should be written by humans.** Issues and Pull Requests are the first line of communication between the contributor and the core development team. We want to fully understand what issue was encountered, and have a dialogue with the contributor about the best path forward.
+
   - Exceptions are allowed for translation purposes, or for generating failing test examples, however please disclose the use of tools in this case.
 
 - **“Good First Issues” are reserved for new developers.** Good first issues are chosen as a gateway for new contributors to familiarize themselves with the github pull request workflow and the OpenFold3 codebase by making their first contributions with a simpler issue. Agentic contributions on such issues disrupt this learning process and will be closed.

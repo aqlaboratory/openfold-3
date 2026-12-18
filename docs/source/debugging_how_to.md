@@ -7,7 +7,6 @@
 - VS Code with the debugpy extension
 - OpenFold docker image with `debugpy` installed
 
-
 ```bash
 docker run --rm \
     --ipc=host \
@@ -30,7 +29,6 @@ debugpy.wait_for_client()
 ```
 
 For example, put this at the very top of `openfold3/run_openfold.py`
-
 
 ### Step 2: Create a launch configuration
 

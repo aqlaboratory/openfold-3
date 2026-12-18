@@ -1,12 +1,12 @@
 # OpenFold3 Setup
 
 (openfold3-installation)=
+
 ## Installation
 
 ### Pre-requisites
 
 OpenFold3 inference requires a system with a GPU with a minimum of CUDA 12.1 and 32GB of memory. Most of our testing has been performed on A100s with 40GB of memory.
-
 
 ### Modern conda environments with pixi (recommended)
 
@@ -53,18 +53,17 @@ pixi run -e openfold3-base run_openfold
 
 Available pixi environments:
 
-| Environment        | Supported platforms                                | Description                                                          |
-| ------------------ | -------------------------------------------------- | -------------------------------------------------------------------- |
+| Environment        | Supported platforms                                | Description                                                                                                                  |
+| ------------------ | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `openfold3-base`   | `linux-64`, `linux-aarch64`, `osx-64`, `osx-arm64` | Environment without CUDA or ROCm. CPU-only on Linux; on Apple Silicon the same pytorch build also provides MPS acceleration. |
-| `openfold3-cuda12` | `linux-64`, `linux-aarch64`                        | NVIDIA GPU environment using CUDA 12.                                |
-| `openfold3-cuda13` | `linux-64`, `linux-aarch64`                        | NVIDIA GPU environment using CUDA 13.                                |
-| `openfold3-rocm7`  | `linux-64`                                         | AMD GPU environment using ROCm 7.                                    |
-| `openfold3-rocm10` | `linux-64`                                         | AMD GPU environment using ROCm 10.                                   |
+| `openfold3-cuda12` | `linux-64`, `linux-aarch64`                        | NVIDIA GPU environment using CUDA 12.                                                                                        |
+| `openfold3-cuda13` | `linux-64`, `linux-aarch64`                        | NVIDIA GPU environment using CUDA 13.                                                                                        |
+| `openfold3-rocm7`  | `linux-64`                                         | AMD GPU environment using ROCm 7.                                                                                            |
+| `openfold3-rocm10` | `linux-64`                                         | AMD GPU environment using ROCm 10.                                                                                           |
 
 Choose the environment that matches your system. For example, use `openfold3-base` for non-CUDA/ROCm installations (including Apple Silicon), `openfold3-cuda12` or `openfold3-cuda13` for NVIDIA GPU systems, and `openfold3-rocm10` for AMD ROCm systems (`openfold3-rocm7` remains available for systems that cannot use ROCm 10).
 
 For more information, including rationale, tips and tricks, see [Modern Conda Environments with Pixi](./modern-conda-environments-with-pixi.md).
-
 
 ### Installation via pip
 
@@ -120,31 +119,36 @@ validate-openfold3-rocm
 ```
 
 (installation-environment-variables)=
+
 ### Environment variables
 
 > **Note:** This may need a revision given the pixi managed envs above (JD).
 
 OpenFold may need a few environment variables set so CUDA, compilation, and JIT-built extensions can be found correctly.
 
-- `CUDA_HOME` should point to the CUDA installation. On many HPC clusters you will this can be set by loading the appropriate toolchain using environment modules, for example `module load cuda`.  If you do not set this you will likely get a `No such file or directory: '/usr/local/cuda/bin/nvcc'` error.
+- `CUDA_HOME` should point to the CUDA installation. On many HPC clusters you will this can be set by loading the appropriate toolchain using environment modules, for example `module load cuda`. If you do not set this you will likely get a `No such file or directory: '/usr/local/cuda/bin/nvcc'` error.
+
 - `CUTLASS_PATH` will need to be set for most systems. If you do not set this you will get Deepspeed related errors such as `Error: Unable to JIT load the evoformer_attn op`. Generally this can be set using
-    ```bash
-    # Start your environment which has openfold3 installed
-    source .venv/bin/activate
-    # Set CUTLASS_PATH using the resolved path
-    export CUTLASS_PATH=$(python - << 'PY'
-    import cutlass_library, pathlib
-    print(pathlib.Path(cutlass_library.__file__).resolve().parent.joinpath("source"))
-    PY
-    )
-    ```
+
+  ```bash
+  # Start your environment which has openfold3 installed
+  source .venv/bin/activate
+  # Set CUTLASS_PATH using the resolved path
+  export CUTLASS_PATH=$(python - << 'PY'
+  import cutlass_library, pathlib
+  print(pathlib.Path(cutlass_library.__file__).resolve().parent.joinpath("source"))
+  PY
+  )
+  ```
+
 - `LD_LIBRARY_PATH` may need to be set to the matching CUDA directories. How to set this will depend on the system.
-    - Example: `export LD_LIBRARY_PATH="$CUDA_HOME/targets/x86_64-linux/lib:${LD_LIBRARY_PATH:-}"`
-    - You can often run `find "$CUDA_HOME" -name 'libcurand.so*' 2>/dev/null` to find the CUDA layout of your system.
 
-- If you get a `/usr/bin/ld: cannot find -lcurand` error, this usually means the CUDA math libraries (which include `libcurand`) are not on your library search path. You may need to add the appropriate CUDA library directory to  `LIBRARY_PATH`.
-    - Example: `export LIBRARY_PATH="$(echo "$CUDA_HOME" | sed 's|/cuda/|/math_libs/|')/targets/sbsa-linux/lib:${LIBRARY_PATH:-}"`
+  - Example: `export LD_LIBRARY_PATH="$CUDA_HOME/targets/x86_64-linux/lib:${LD_LIBRARY_PATH:-}"`
+  - You can often run `find "$CUDA_HOME" -name 'libcurand.so*' 2>/dev/null` to find the CUDA layout of your system.
 
+- If you get a `/usr/bin/ld: cannot find -lcurand` error, this usually means the CUDA math libraries (which include `libcurand`) are not on your library search path. You may need to add the appropriate CUDA library directory to `LIBRARY_PATH`.
+
+  - Example: `export LIBRARY_PATH="$(echo "$CUDA_HOME" | sed 's|/cuda/|/math_libs/|')/targets/sbsa-linux/lib:${LIBRARY_PATH:-}"`
 
 ### OpenFold3 Docker Image
 
@@ -201,6 +205,7 @@ docker build -f Dockerfile -t openfold-docker .
 ```
 
 (setup-openfold3-parameters)=
+
 ## Downloading OpenFold3 model parameters
 
 On the first inference run, default model parameters will be downloaded to the `$HOME/.openfold3`. To customize your checkpoint download path, you use one of the following options:
@@ -224,13 +229,14 @@ Options:
 ```
 
 This script will:
-- Create an `$OPENFOLD_CACHE` environment [Optional, default: `~/.openfold3`]
-- Setup a directory for OpenFold3 model parameters [default: `~/.openfold3`]
-    - Writes the path to `$OPENFOLD_CACHE/ckpt_root`
+
+- Create an `$OPENFOLD_CACHE` environment \[Optional, default: `~/.openfold3`\]
+- Setup a directory for OpenFold3 model parameters \[default: `~/.openfold3`\]
+  - Writes the path to `$OPENFOLD_CACHE/ckpt_root`
 - Download the model parameters, if the parameter file does not already exist. You will have the option to download one set of parameters or all parameters. See {doc}`parameters_reference` for more information on available parameters.
 - Download and setup the [Chemical Component Dictionary (CCD)](https://www.wwpdb.org/data/ccd) with [Biotite](https://www.biotite-python.org/latest/apidoc/biotite.structure.info.get_ccd.html), if Biotite's copy is out of date. Skip this step with `--skip-biotite-ccd-update` (see below).
 - Optionally run an inference integration test on two samples, without MSA alignments (~5 min on A100)
-    - N.B. To run the integration tests, `pytest` must be installed.
+  - N.B. To run the integration tests, `pytest` must be installed.
 
 **Read-only installs**
 
@@ -252,8 +258,8 @@ aws s3 cp s3://openfold3-data/openfold3-parameters/of3-ob-2025-06-30-174k.pt  <d
 
 To use these checkpoints with OpenFold3, it is then necessary to pass in the full path to the parameters through the command line arguments, e.g. `--inference_ckpt_path`. See {ref}`Inference instructions <default-inference>` for more details.
 
-
 ### Setting OpenFold3 Cache environment variable
+
 You can optionally set your OpenFold3 Cache path as an environment variable:
 
 ```
@@ -277,6 +283,7 @@ pytest openfold3/tests/
 ```
 
 To run the inference verification tests, run:
+
 ```bash
 pytest tests/ -m "inference_verification"
 ```

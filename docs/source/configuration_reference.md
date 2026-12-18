@@ -22,6 +22,7 @@ Defines overall experiment parameters, including execution mode and seed configu
 **Pydantic Model**: [`InferenceExperimentSettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/entry_points/validator.py#L247)
 
 **All Options**:
+
 - `mode` *(ValidModeType)*: Experiment mode - `predict` or `train` (default: `predict`)
 - `output_dir` *(Path)*: Directory where outputs will be written (default: `./`)
 - `log_dir` *(Path | None)*: Directory for logs (default: `null`)
@@ -33,6 +34,7 @@ Defines overall experiment parameters, including execution mode and seed configu
 - `skip_existing` *(bool)*: Skip `(query, seed)` pairs whose structures already exist for all diffusion samples (default: `false`). See {ref}`Resume an interrupted run <resume-interrupted-run>`.
 
 **Example**:
+
 ```yaml
 experiment_settings:
   mode: predict
@@ -41,7 +43,7 @@ experiment_settings:
   use_msa_server: true
 ```
 
----
+______________________________________________________________________
 
 ### 3.2. PyTorch Lightning Trainer Args (`pl_trainer_args`)
 
@@ -52,6 +54,7 @@ Configures the PyTorch Lightning trainer for distributed training and multi-GPU 
 Any [`pl.Trainer` argument](https://lightning.ai/docs/pytorch/stable/common/trainer.html#trainer-class-api) can be set here and is passed through to `pl.Trainer`. The options below are the ones OpenFold3 adds, uses itself, or gives a different default from Lightning's. OpenFold3 sets `default_root_dir` (to `experiment_settings.output_dir`), `strategy`, `callbacks` and `logger` itself, so setting them here is an error. `profiler` cannot be set here when the top-level `profiler.enabled` is `true`.
 
 **OpenFold3 Defaults and Options**:
+
 - `max_epochs` *(int)*: Maximum number of training epochs (default: `1000` always, even when `max_steps` is set)
 - `accelerator` *(str)*: Device type - `gpu` or `cpu` (default: `gpu`)
 - `precision` *(int | str)*: Numerical precision - `32-true`, `16-mixed`, etc. (default: `32-true`)
@@ -73,6 +76,7 @@ Any [`pl.Trainer` argument](https://lightning.ai/docs/pytorch/stable/common/trai
   - **More**: Lightning's [cluster environments](https://github.com/Lightning-AI/pytorch-lightning/blob/2.6.5/docs/source-pytorch/extensions/plugins.rst#cluster-environments) and [SLURM guide](https://github.com/Lightning-AI/pytorch-lightning/blob/2.6.5/docs/source-pytorch/clouds/cluster_advanced.rst#run-on-a-slurm-managed-cluster).
 
 **Example**:
+
 ```yaml
 pl_trainer_args:
   devices: 4
@@ -80,7 +84,7 @@ pl_trainer_args:
   precision: 16-mixed
 ```
 
----
+______________________________________________________________________
 
 ### 3.3. Model Update (`model_update`)
 
@@ -89,6 +93,7 @@ Specifies model presets and custom architecture modifications.
 **Pydantic Model**: [`InferenceModelUpdate`/`TrainingModelUpdate`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/project_entry.py), subclasses of `ModelUpdate` with the mode's default presets
 
 **All Options**:
+
 - `presets` *(list[str])*: List of model presets to apply (default: `[predict]` for inference, `[train]` for training). A `model_update` that leaves out `presets` keeps the default list; one that gives `presets` replaces it, so list `predict` (or `train`) along with any other presets
   - `predict`: Inference configuration (required for inference)
   - `low_mem`: Low memory mode for large structures
@@ -100,6 +105,7 @@ Specifies model presets and custom architecture modifications.
   The atom-pair term is always cached and has no flag.
 
 **Example**:
+
 ```yaml
 model_update:
   presets:
@@ -112,13 +118,14 @@ model_update:
           cache_pair_bias: false
 ```
 
----
+______________________________________________________________________
 
 ### 3.4. Checkpoint and Cache Paths
 
 **Pydantic Model**: Fields on [`InferenceExperimentConfig`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/entry_points/validator.py#L347)
 
 **All Options**:
+
 - `inference_ckpt_name` *(str | None)*: Name of the model checkpoint to use.
   - Must be a key in [`OPENFOLD_MODEL_CHECKPOINT_REGISTRY`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/entry_points/parameters.py#L29)
   - Default: `openbind-2025-06-30-174k`
@@ -130,7 +137,7 @@ model_update:
   - Default: `$OPENFOLD_CACHE` or `$HOME/.openfold3/`
 - `user_default_runner_yaml_path` *(Path | None)*: Path to the automatically loaded user-default `runner.yml`. Recorded in `experiment_config.json` for run traceability.
 
----
+______________________________________________________________________
 
 ### 3.5. Data Module Args (`data_module_args`)
 
@@ -139,6 +146,7 @@ Configures data loading and processing.
 **Pydantic Model**: [`DataModuleArgs`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/entry_points/validator.py#L110)
 
 **All Options**:
+
 - `batch_size` *(int)*: Batch size (default: `1`)
 - `data_seed` *(int | None)*: Random seed for data processing (default: `42`)
 - `num_workers` *(int)*: Number of data loading workers (default: `10`)
@@ -146,18 +154,21 @@ Configures data loading and processing.
 - `epoch_len` *(int)*: Length of training epoch (default: `4`)
 
 **Example**:
+
 ```yaml
 data_module_args:
   batch_size: 1
   num_workers: 8
 ```
 
----
+______________________________________________________________________
+
 ### 3.6 Checkpoint Configuration (`checkpoint_config`)
 
 Configures Checkpoint writing settings, which are passed to [pl.ModelCheckpoint callback](https://lightning.ai/docs/pytorch/stable/api/lightning.pytorch.callbacks.ModelCheckpoint.html).
 
----
+______________________________________________________________________
+
 ### 3.7. Dataset Config Kwargs (`dataset_config_kwargs`)
 
 Configures MSA, template, and pocket sampling feature generation.
@@ -165,6 +176,7 @@ Configures MSA, template, and pocket sampling feature generation.
 **Pydantic Model**: [`InferenceDatasetConfigKwargs`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_configs.py#L270)
 
 **All Options**:
+
 - `ccd_file_path` *(FilePath | None)*: Path to Chemical Component Dictionary file, uses CCD from Biotite if null (default: `null`)
 - `msa` *(InferenceMSASettings)*: MSA processing settings (see below)
 - `template` *(InferenceTemplateSettings)*: Template processing settings (see below)
@@ -177,6 +189,7 @@ Controls how MSAs are parsed and processed into features.
 **Pydantic Model**: [`InferenceMSASettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py), a subclass of `MSASettings` with the inference defaults
 
 **All Options**:
+
 - `max_rows_paired` *(int)*: Maximum rows for paired MSAs (default: `8191`)
 - `max_rows` *(int)*: Maximum total MSA rows (default: `16384`)
 - `subsample_with_bands` *(bool)*: Use MMSeqs2-style subsampling (default: `false`, not currently supported)
@@ -190,6 +203,7 @@ Controls how MSAs are parsed and processed into features.
 - `paired_msa_order` *(list)*: Order to vertically concatenrate pre-paired MSAs (default: `["colabfold_paired"]`)
 
 **Example**:
+
 ```yaml
 dataset_config_kwargs:
   msa:
@@ -205,11 +219,13 @@ Controls template structure processing.
 **Pydantic Model**: [`InferenceTemplateSettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py), a subclass of `TemplateSettings` with the inference defaults
 
 **All Options**:
+
 - `n_templates` *(int)*: Number of templates to use (default: `4`)
 - `take_top_k` *(bool)*: Use top K templates by quality (default: `true`)
 - `min_n_tokens_per_chain` *(int)*: Minimum number of tokens a chain has to have for it to get template features (default: `5`)
 
 **Example**:
+
 ```yaml
 dataset_config_kwargs:
   template:
@@ -218,6 +234,7 @@ dataset_config_kwargs:
 ```
 
 (full-ref-pocket-sampling-settings)=
+
 #### 3.7.3 Pocket Sampling Settings (`pocket_sampling`)
 
 Controls pocket-guided ligand proposal sampling and refinement. These settings only take effect when a query supplies a `pocket_constraint`; the presence of that constraint enables proposal sampling by default.
@@ -225,6 +242,7 @@ Controls pocket-guided ligand proposal sampling and refinement. These settings o
 **Pydantic Model**: [`PocketSamplingSettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/core/config/pocket_sampling_config.py#L28)
 
 **All Options**:
+
 - `enabled` *(bool)*: Whether pocket-guided proposal sampling runs when a query provides a `pocket_constraint`; useful for ablations without changing the input JSON (default: `true`)
 - `num_parents` *(int)*: Number of de-novo rollout parents to seed refinement from, capped by `no_rollout_samples` at runtime (default: `16`, minimum: `1`)
 - `candidates` *(int)*: Number of random rigid ligand proposals to rank before diversity filtering (default: `1024`, minimum: `1`)
@@ -240,6 +258,7 @@ Controls pocket-guided ligand proposal sampling and refinement. These settings o
 - `rdkit_conformer_max_iters` *(int)*: Maximum number of force-field optimization iterations per RDKit conformer (default: `200`, minimum: `1`)
 
 **Example**:
+
 ```yaml
 dataset_config_kwargs:
   pocket_sampling:
@@ -249,7 +268,7 @@ dataset_config_kwargs:
     noise_frac: 0.75
 ```
 
----
+______________________________________________________________________
 
 ### 3.8. Output Writer Settings (`output_writer_settings`)
 
@@ -258,6 +277,7 @@ Configures the format of output files.
 **Pydantic Model**: [`OutputWritingSettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/entry_points/validator.py#L141)
 
 **All Options**:
+
 - `structure_format` *(Literal["pdb", "cif", "cif.gz"])*: Output format (default: `cif`)
 - `full_confidence_output_format` *(Literal["json", "npz"])*: Confidence output format (default: `json`)
 - `full_confidence_output_dtype` *(Literal["float32", "float16"])*: Data type for confidence scores when using npz format (default: `float16`)
@@ -266,13 +286,14 @@ Configures the format of output files.
 - `write_full_confidence_scores` *(bool)*: Write full confidence scores, e.g. PAE, PDE, PLDDT (default: `true`)
 
 **Example**:
+
 ```yaml
 output_writer_settings:
   structure_format: pdb
   full_confidence_output_format: json
 ```
 
----
+______________________________________________________________________
 
 ### 3.9. MSA Computation Settings (`msa_computation_settings`)
 
@@ -281,6 +302,7 @@ Configures the ColabFold MSA server integration.
 **Pydantic Model**: [`MsaComputationSettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/core/data/tools/colabfold_msa_server.py)
 
 **All Options**:
+
 - `msa_file_format` *(Literal["npz", "a3m"])*: Format for saved MSAs (default: `npz`)
 - `server_user_agent` *(str)*: User agent string (default: `openfold`)
 - `server_url` *(Url)*: ColabFold server URL (default: `https://api.colabfold.com`)
@@ -294,6 +316,7 @@ Configures the ColabFold MSA server integration.
 When temporary MSA work is needed, each command uses a unique workspace under its output directory. The workspace is removed after normal completion or a handled error.
 
 **Example**:
+
 ```yaml
 msa_computation_settings:
   msa_file_format: npz
@@ -301,7 +324,7 @@ msa_computation_settings:
   save_colabfold_outputs: false
 ```
 
----
+______________________________________________________________________
 
 ### 3.10. Template Preprocessor Settings (`template_preprocessor_settings`)
 
@@ -310,6 +333,7 @@ Configures template structure preprocessing and filtering.
 **Pydantic Model**: [`TemplatePreprocessorSettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/core/data/pipelines/preprocessing/template.py#L1459)
 
 **All Options**:
+
 - `mode` *(Literal["train", "predict"])*: Processing mode (default: `predict`)
 - `moltypes` *(list[MoleculeType])*: Molecule types to process (default: `[0]` for protein)
 - `max_sequences_parse` *(int)*: Max sequences to parse (default: `200`)
@@ -341,6 +365,7 @@ Configures template structure preprocessing and filtering.
 - `alignment_representatives_fasta` *(Path | None)*: Train mode only. FASTA mapping alignment representative IDs (headers) to their sequences, one line each (default: `null`)
 
 **Example**:
+
 ```yaml
 template_preprocessor_settings:
   mode: predict
@@ -352,14 +377,14 @@ Explicit template paths override these inference defaults.
 
 When running [`preprocess_template_alignments_new_of3.py`](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/preprocess_template_alignments_new_of3.py), `mode` follows `--input_set_type`, and `--output_directory` replaces `output_directory`, `cache_directory` and `log_directory`. `precache_directory` and `structure_array_directory` are used when given. The settings used are saved as `template_preprocessor_settings.json` in the output directory.
 
----
+______________________________________________________________________
 
 ## 4. Default Values Reference
 
 For the complete list of default values, see the Pydantic model classes in:
+
 - [`openfold3/entry_points/validator.py`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/entry_points/validator.py) - Main configuration classes
 - [`openfold3/projects/of3_all_atom/config/dataset_config_components.py`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py) - MSA and template settings
 - [`openfold3/core/data/tools/colabfold_msa_server.py`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/core/data/tools/colabfold_msa_server.py) - MSA server settings
 - [`openfold3/core/data/pipelines/preprocessing/template.py`](http://github.com/aqlaboratory/openfold-3/blob/main/openfold3/core/data/pipelines/preprocessing/template.py) - Template preprocessing settings
 - [`openfold3/core/config/pocket_sampling_config.py`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/core/config/pocket_sampling_config.py) - Pocket sampling settings
-

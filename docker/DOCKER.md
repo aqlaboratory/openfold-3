@@ -56,11 +56,11 @@ docker run \
 
 ### Build arguments
 
-| Argument | Default | Description |
-|----------|---------|-------------|
-| `BASE_IMAGE` | `ubuntu:22.04` | Base Docker image |
-| `PIXI_VERSION` | `v0.85.0` | Pixi version to install |
-| `PIXI_ENV` | `openfold3-cuda12` | Pixi environment name (`openfold3-cuda12` or `openfold3-cuda13`) |
+| Argument       | Default            | Description                                                      |
+| -------------- | ------------------ | ---------------------------------------------------------------- |
+| `BASE_IMAGE`   | `ubuntu:22.04`     | Base Docker image                                                |
+| `PIXI_VERSION` | `v0.85.0`          | Pixi version to install                                          |
+| `PIXI_ENV`     | `openfold3-cuda12` | Pixi environment name (`openfold3-cuda12` or `openfold3-cuda13`) |
 
 ### cuEquivariance
 

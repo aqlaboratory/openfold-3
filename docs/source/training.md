@@ -16,7 +16,6 @@ pixi run -e openfold3-cuda12 setup-pdb-subset
 pixi run -e openfold3-cuda12 pytest openfold3/tests/test_training_full.py
 ```
 
-
 ## 2. Download the Dataset
 
 The pre-processed PDB training dataset is hosted on AWS S3. Download it using the AWS CLI:
@@ -142,6 +141,7 @@ dataset_paths:
 ```
 
 For example configurations for all stages of training, please see [examples/training_yamls/](https://github.com/aqlaboratory/openfold-3/tree/main/examples/training_yamls):
+
 - `initial_training.yml`: Standard initial training configuration
 - `finetune_1.yml`: Fine-tuning stage 1 configuration
 - `finetune_2.yml`: Fine-tuning stage 2 configuration
@@ -250,7 +250,7 @@ experiment_settings:
 
 The checkpoints are generated in a format that's not compatible with torch.load. You'll see this error
 
-> _pickle.UnpicklingError: Weights only load failed. This file can still be loaded, to do so you have two options, do those steps only if you trust the source of the checkpoint.
+> \_pickle.UnpicklingError: Weights only load failed. This file can still be loaded, to do so you have two options, do those steps only if you trust the source of the checkpoint.
 
 You can run a small utility script to get a functional checkpoint
 

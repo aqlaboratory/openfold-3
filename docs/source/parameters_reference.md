@@ -3,17 +3,20 @@
 The list of parameters available with OpenFold3 are as follows
 
 ```{figure} ../imgs/openfold3_parameter_table.png
-:alt: OpenFold3 parameter sets and the OpenFold3 versions they are compatible with
-:width: 100%
-
+---
+alt: OpenFold3 parameter sets and the OpenFold3 versions they are compatible 
+  with
+width: 100%
+---
 Parameter sets available for OpenFold3, showing each set's PDB training cutoff and the
 range of OpenFold3 versions it is compatible with.
 ```
 
 ```{list-table}
-:header-rows: 1
-:widths: 40 30 30
-
+---
+header-rows: 1
+widths: 40 30 30
+---
 * - Checkpoint Name
   - File Name
   - Number of training steps
@@ -40,12 +43,12 @@ pip install openfold3<0.5
 
 Rerun `setup_openfold` after changing versions to ensure that the package has access to compatbile weights.
 
-
 ## Which parameters is OpenFold3 using?
 
 If a specific parmater file path is provided, OpenFold3 will use that file. Otherwise, OpenFold3 will first check default directories for previously downloaded parameters.
 
 The following schematic describes the resolution of paths through searching default directories.
+
 ```{mermaid}
 
 flowchart TD
@@ -73,4 +76,3 @@ flowchart TD
     class C,D,E process
 
 ```
-
