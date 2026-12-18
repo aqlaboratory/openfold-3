@@ -5,7 +5,7 @@
   <img alt="Comparison of OpenFold and experimental structures" src="assets/predictions_combined_light.png">
 </picture>
 
-OpenFold3-preview is a biomolecular structure prediction model aiming to be a bitwise reproduction of DeepMind's 
+OpenFold3-preview is a biomolecular structure prediction model aiming to be a bitwise reproduction of DeepMind's
 [AlphaFold3](https://github.com/google-deepmind/alphafold3), developed by the AlQuraishi Lab at Columbia University and the OpenFold consortium. This research preview is intended to gather community feedback and allow developers to start building on top of the OpenFold ecosystem. The OpenFold project is committed to long-term maintenance and open source support, and our repository is freely available for academic and commercial use under the Apache 2.0 license.
 
 For our reproduction of AlphaFold2, please refer to the original [OpenFold repository](https://github.com/aqlaboratory/openfold).
@@ -17,7 +17,7 @@ For our reproduction of AlphaFold2, please refer to the original [OpenFold repos
 Each parameter set is compatible with a specific range of OpenFold3 releases. See [OpenFold3 Parameters](https://openfold-3.readthedocs.io/en/latest/parameters_reference.html) in our documentation for checkpoint file names and details on how parameters are resolved at inference time.
 
 ### OpenBind-0
-The default parameters shipped with OpenFold3 `>=0.5.0` are [OpenBind-0](https://openbind.uk/news/blog-openbind-0-advancing-open-molecular-structure-prediction/), which is trained using the forthcoming OpenFold3 architecture with a June 2025 training cutoff. See the [announcement blog post](https://openbind.uk/news/blog-openbind-0-advancing-open-molecular-structure-prediction/) for benchmarks and details. We reccomend using the OpenBind-0 model over OpenFold3-preview2 for everyday usage. 
+The default parameters shipped with OpenFold3 `>=0.5.0` are [OpenBind-0](https://openbind.uk/news/blog-openbind-0-advancing-open-molecular-structure-prediction/), which is trained using the forthcoming OpenFold3 architecture with a June 2025 training cutoff. See the [announcement blog post](https://openbind.uk/news/blog-openbind-0-advancing-open-molecular-structure-prediction/) for benchmarks and details. We reccomend using the OpenBind-0 model over OpenFold3-preview2 for everyday usage.
 
 If you want to keep using the OpenFold3-preview2 weights, install an older release of OpenFold3 - see [how do I use an older set of parameters](https://openfold-3.readthedocs.io/en/latest/parameters_reference.html#how-do-i-use-an-older-set-of-parameters) in our documentation.
 
@@ -50,7 +50,7 @@ Make your first predictions with OpenFold3-preview in a few easy steps:
 
 1. Install OpenFold3-preview using our pip package
 ```bash
-pip install openfold3 
+pip install openfold3
 ```
 
 2. Setup your installation of OpenFold3-preview and download model parameters:
@@ -58,7 +58,7 @@ pip install openfold3
 setup_openfold
 ```
 
-3. Run your first prediction using the ColabFold MSA server with the `run_openfold` binary. It may also be necessary to [configure your environment variables](https://openfold-3.readthedocs.io/en/latest/Installation.html#environment-variables) depending on your system.  
+3. Run your first prediction using the ColabFold MSA server with the `run_openfold` binary. It may also be necessary to [configure your environment variables](https://openfold-3.readthedocs.io/en/latest/Installation.html#environment-variables) depending on your system.
 
 ```bash
 run_openfold predict --query_json=examples/example_inference_inputs/query_ubiquitin.json
@@ -82,8 +82,8 @@ More information on how to customize your inference prediction can be found at o
   <img alt="AF3 antibody-antigen performance of OpenFold3-preview and other models">
 </picture>
 
-Performance of OF3p2 and other models on a diverse set of benchmarks: 
-- [Runs and Poses](https://www.biorxiv.org/content/10.1101/2025.02.03.636309v3) 
+Performance of OF3p2 and other models on a diverse set of benchmarks:
+- [Runs and Poses](https://www.biorxiv.org/content/10.1101/2025.02.03.636309v3)
 - [FoldBench](https://www.biorxiv.org/content/10.1101/2025.05.22.655600v1)
 - [AF3 antibody-antigen set](https://www.nature.com/articles/s41586-024-07487-w)
 
@@ -95,8 +95,8 @@ OpenFold3-preview performs competitively with the state of the art in open sourc
 
 Performance of OF3p and other models on a diverse set of benchmarks:
 - Protein and RNA monomers from [CASP16](https://www.biorxiv.org/content/10.1101/2025.05.06.652459v2) and [Ludaic et al](https://www.biorxiv.org/content/10.1101/2025.04.30.651414v2)
-- Protein-protein complexes from [CASP16](https://www.biorxiv.org/content/10.1101/2025.05.29.656875v1) and [FoldBench](https://www.biorxiv.org/content/10.1101/2025.05.22.655600v1) 
-- Protein-ligand complexes from the [Runs and Poses](https://www.biorxiv.org/content/10.1101/2025.02.03.636309v3) 
+- Protein-protein complexes from [CASP16](https://www.biorxiv.org/content/10.1101/2025.05.29.656875v1) and [FoldBench](https://www.biorxiv.org/content/10.1101/2025.05.22.655600v1)
+- Protein-ligand complexes from the [Runs and Poses](https://www.biorxiv.org/content/10.1101/2025.02.03.636309v3)
 
 For more details on inferences procedures and benchmarking methods, please refer to the [OpenFold3 Preview whitepaper](assets/of3p1_technical_report.pdf).
 

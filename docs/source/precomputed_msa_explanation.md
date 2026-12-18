@@ -8,11 +8,11 @@ The following diagram provides a high-level overview of the MSA processing pipel
 
 Specifically, we detail:
 
-1. {ref}`MSA Input Feature Components <1-msa-input-feature-components>` 
+1. {ref}`MSA Input Feature Components <1-msa-input-feature-components>`
 2. {ref}`MSASettings <2-msasettings-reference>`
-3. {ref}`Online Cross-Chain Pairing in OF3 <3-online-msa-pairing>` 
-4. {ref}`Chain Deduplication Utility <4-msa-reusing-utility>` 
-5. {ref}`Preparsing MSAs into NPZ <5-preparsing-raw-msas-into-npz-format>` 
+3. {ref}`Online Cross-Chain Pairing in OF3 <3-online-msa-pairing>`
+4. {ref}`Chain Deduplication Utility <4-msa-reusing-utility>`
+5. {ref}`Preparsing MSAs into NPZ <5-preparsing-raw-msas-into-npz-format>`
 
 (1-msa-input-feature-components)=
 ## 1. MSA Input Feature Components
@@ -20,7 +20,7 @@ Specifically, we detail:
 Based on the AF3 and AF2-Multimer Supplementary Materials, MSA input features for a single chain are composed of up to 3 components:
 
 1. **query sequence**: the protein or RNA sequence whose structure is to be predicted
-2. **paired rows**: derived from designated MSAs by putting sequences originating from identical species in the same rows 
+2. **paired rows**: derived from designated MSAs by putting sequences originating from identical species in the same rows
 3. **unpaired rows**: derived from MSAs by vertically concatenating aligned sequences from all desired sequence database searches; we term the vertical stack of such MSAs the *main MSA* of the corresponding chain
 
 For multimeric queries, the MSA features for all chains are concatenated horizontally.
@@ -42,7 +42,7 @@ The main settings to update when using custom precomputed MSAs are:
 ```
 dataset_config_kwargs:
   msa:
-    max_seq_counts:  
+    max_seq_counts:
       uniprot_hits: 50000
       mgnify_hits: 5000
       custom_database_hits: 10000
@@ -178,11 +178,11 @@ In order to reduce the disk space necessary when running predictions, we support
 (5-preparsing-raw-msas-into-npz-format)=
 ## 5. Preparsing Raw MSAs into NPZ Format
 
-Two of the main challenges we faced with MSAs were 
+Two of the main challenges we faced with MSAs were
 - slow parsing of MSA `sto` or `a3m` files, which includes the deletion matrix calculation
 - large storage costs associated with MSA files
 
-Preparsing raw MSA files into `npz` files addresses these issues by 
+Preparsing raw MSA files into `npz` files addresses these issues by
 - moving the per-example numpy array conversion step into an offline preprocessing step that happens only once for each unique MSA
 - saving the MSA arrays in a compressed format
 

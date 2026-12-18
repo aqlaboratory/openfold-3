@@ -19,7 +19,7 @@ docker run --rm \
 
 ### Step 1: Instrument your code
 
-Put this snippet at the very top of your launch script 
+Put this snippet at the very top of your launch script
 
 ```python
 import debugpy
@@ -79,8 +79,8 @@ docker run --rm \
 
 > **Important**: The `-p 5678:5678` flag is required to expose the debugger port.
 
-The script will print "Waiting for debugger to attach..." and pause until you connect. 
+The script will print "Waiting for debugger to attach..." and pause until you connect.
 
 ### Step 4: Attach the debugger
 
-In VS Code, open the Run and Debug panel (`Ctrl+Shift+D`) and click the green play button to attach. 
+In VS Code, open the Run and Debug panel (`Ctrl+Shift+D`) and click the green play button to attach.

@@ -4,16 +4,16 @@ In this document, we intend to provide a guide on how to format and organize pre
 
 The main steps detailed in this guide are:
 1. {ref}`Providing the MSAs in the expected format <1-precomputed-msa-files>`
-2. {ref}`Organizing the MSAs in the expected directory structure <2-precomputed-msa-directory-structure-and-file-name-conventions>` 
+2. {ref}`Organizing the MSAs in the expected directory structure <2-precomputed-msa-directory-structure-and-file-name-conventions>`
 3. {ref}`Preparsing MSAs into NPZ format <3-preparsing-raw-msas-into-npz-format>`
 4. {ref}`Adding the MSA file/directory paths to the inference query json <4-specifying-paths-in-the-inference-query-file>`
 5. {ref}`Updating the MSA pipeline settings <5-modifying-msa-settings-for-custom-precomputed-msas>`
 
 If the pipeline rejects your MSAs or warns about them, see {ref}`Troubleshooting <6-troubleshooting-precomputed-msas>`.
 
-IMPORTANT: 
+IMPORTANT:
 
-*Using your own MSAs generated with a custom workflow*: 
+*Using your own MSAs generated with a custom workflow*:
 - Steps 1, 2, 4, 5 are required, step 3 is optional, but recommended if your dataset is large or redundant in the number of unique sequences.
 - Make sure to **consult steps 1 and 2 beforehand**, especially if your use case requires the computation of a large number of alignments. This is to ensure that your MSAs are generated in the expected format, with the expected filenames and are organized in the expected directory structure.
 
@@ -25,9 +25,9 @@ IMPORTANT:
 
 In the OF3 inference pipeline, we differentiate between two types of MSAs:
 1. **main MSAs**
-    - regular alignments directly returned by popular alignment tools 
+    - regular alignments directly returned by popular alignment tools
     - used to provide features for every protein and RNA chain
-2. **paired MSAs** 
+2. **paired MSAs**
     - alignments whose rows are arranged based on species information relative to other chains' alignments in a specific bioassembly
     - by default, computed from designated main MSAs on-the-fly and only for complexes with at least two unique protein chains
     - if precomputed, can be provided explicitly for protein and RNA chains
@@ -111,7 +111,7 @@ Certain main MSAs can be designated to be used for cross-chain pairing in hetero
 <str><sep><str><sep><str><sep><species_id><sep><str><sep><str>
 ```
 
-where 
+where
 - `<sep>` can be any of `|`, `_`, `/`, `:`, or `-`
 - `<str>` can be any arbitrary string **not containing** the above delimiters - these fields are not used by our pairing algorithm
 - `<species_id>` is the species-specific identifier - this can also be any arbitrary string as long as sequences that come from identical species have the exact same string identifier values across all alignments
@@ -167,7 +167,7 @@ Chains with the same molecule type and sequence share one MSA. The simplest way 
 (3-preparsing-raw-msas-into-npz-format)=
 ## 3. Preparsing Raw MSAs into NPZ Format
 
-For main MSAs, we provide support for preparsing MSA files from `a3m` and `sto` into `npz` numpy array format. This optional step reduces overall MSA parsing and processing times in the inference pipeline for large batch jobs with redundant sets of sequences as well as the disk space required to store these MSAs (see {ref}`this <5-preparsing-raw-msas-into-npz-format>` section for details). The preparsed, compressed MSA files can be generated from raw MSA data with the directory and file structure specified above using [this preparsing script](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/preparse_alignments_of3.py). 
+For main MSAs, we provide support for preparsing MSA files from `a3m` and `sto` into `npz` numpy array format. This optional step reduces overall MSA parsing and processing times in the inference pipeline for large batch jobs with redundant sets of sequences as well as the disk space required to store these MSAs (see {ref}`this <5-preparsing-raw-msas-into-npz-format>` section for details). The preparsed, compressed MSA files can be generated from raw MSA data with the directory and file structure specified above using [this preparsing script](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/preparse_alignments_of3.py).
 
 Here is an example use, as used in the OF3 training, with all the datasets ingested
 ```bash
@@ -339,12 +339,12 @@ For our running example of 3 chains with alignments stored under `uniprot_hits`,
 ```
 dataset_config_kwargs:
   msa:
-    max_seq_counts:  
+    max_seq_counts:
       uniprot_hits: 50000
       mgnify_hits: 5000
       custom_database_hits: 10000
     msas_to_pair: ["uniprot_hits"]
-    aln_order:   
+    aln_order:
       - uniprot_hits
       - mgnify_hits
       - custom_database_hits
@@ -360,7 +360,7 @@ python run_openfold.py predict \
 --use_msa_server=False \
 --inference_ckpt_path=of3_v14_79-32000_converted.ckpt.pt \
 --output_dir=precomputed_prediction_output/ \
---runner_yaml=inference_precomputed.yml 
+--runner_yaml=inference_precomputed.yml
 ```
 
 (6-troubleshooting-precomputed-msas)=

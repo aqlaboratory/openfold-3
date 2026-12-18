@@ -1,7 +1,7 @@
 # OpenFold3 Input Format
 
 ## 1. High-level Structure
-The OpenFold3 inference pipeline takes a single JSON file as input, specifying the data and options required for structure prediction. This file can define multiple prediction targets (`queries`), which can be proteins, including individual protein chains and complexes, nucleic acids, and ligands. Multiple queries can be combined as follows: 
+The OpenFold3 inference pipeline takes a single JSON file as input, specifying the data and options required for structure prediction. This file can define multiple prediction targets (`queries`), which can be proteins, including individual protein chains and complexes, nucleic acids, and ligands. Multiple queries can be combined as follows:
 
 ```text
 {
@@ -14,14 +14,14 @@ The OpenFold3 inference pipeline takes a single JSON file as input, specifying t
 
 **Required Input Fields**
 
-- `queries` *(dict, required)* 
+- `queries` *(dict, required)*
   - A dictionary containing one or more prediction targets. Each entry defines a single query (e.g., a protein or protein complex).
     - The keys (e.g., `query_1`, `query_2`, ...) uniquely identify each query and are used to name the corresponding output files.
 
 **Reference Fields**
 - `seeds` *(list, reference)*
   - This section is present in the logged `inference_query_set.json` that is part of the model run output as a reference of the seeds used.
-  - However, this field should not be included as part of the input of an input `query.json`. Instead, the user should use either the `--num-model-seeds` command line argument or specify seeds in the `runner.yml`. See {ref}`Custom Model Seeds for more details <custom-random-seeds-inference>` 
+  - However, this field should not be included as part of the input of an input `query.json`. Instead, the user should use either the `--num-model-seeds` command line argument or specify seeds in the `runner.yml`. See {ref}`Custom Model Seeds for more details <custom-random-seeds-inference>`
 
 (2-queries)=
 ## 2. Queries
@@ -237,7 +237,7 @@ MSA usage toggles (`use_msas`, `use_main_msas`, `use_paired_msas`) are set at th
       characters, so choose names with distinct three-character prefixes.
 
   - `ccd_codes` *(str | list[str], required if smiles not given)*
-    - Three-letter CCD code for the ligand component. 
+    - Three-letter CCD code for the ligand component.
     - Support for providing a list of CCD codes (for instance for polymeric ligands) will be supported in a later release of the inference pipeline.
     - Mutually exclusive with `smiles`.
 

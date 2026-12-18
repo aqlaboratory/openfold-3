@@ -258,7 +258,7 @@ For high-throughput use cases with alignment-based templates, where a large numb
 
 A recommended workflow for providing template data for very large datasets is the following:
 1. Compute {ref}`template alignments <311-precomputed-template-alignments>`.
-2. [Download the default Jackhmmer and HHblits alignment databases](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/snakemake_msa/download_of3_databases.py) 
+2. [Download the default Jackhmmer and HHblits alignment databases](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/snakemake_msa/download_of3_databases.py)
 3. [Download the PDB](https://ftp.ebi.ac.uk/pub/databases/pdb/data/structures/all/mmCIF/) or other template structure dataset locally.
 4. Precompute the {ref}`template precache <312-template-precache>` from template structures to speed up template cache precomputation.
 5. Precompute the {ref}`template cache <313-template-cache>` from template alignments and the template precache.
@@ -279,7 +279,7 @@ We found that preprocessing template alignments for large datasets can take a lo
 ```python
 {
     'release_date': <datetime.datetime>,
-    'chain_id_seq_map': 
+    'chain_id_seq_map':
     {
         '<chain ID>': '<canonical sequence>',
         '<chain ID>': '<canonical sequence>',
@@ -327,7 +327,7 @@ Under the hood, the OF3 inference pipeline uses a preprocessed version of the te
 }
 ```
 
-You can read more about what template cache entry files contain, how they are generated and why we do this preprocesing in the {doc}`template explanatory document <template_explanation>`. 
+You can read more about what template cache entry files contain, how they are generated and why we do this preprocesing in the {doc}`template explanatory document <template_explanation>`.
 
 By default, the inference pipeline automatically generates the template cache entries. However, for larger datasets, we provide a [template alignment preprocesing script](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/preprocess_template_alignments_new_of3.py), which preprocesses the template alignments (and optionally the template structures). Below is an example run script:
 
@@ -352,7 +352,7 @@ An example `runner_yaml`:
 
 ```
 template_preprocessor_settings:
-  n_processes: 4  
+  n_processes: 4
   chunksize: 1
   precache_directory: <path/to/precache>
 ```

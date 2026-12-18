@@ -13,21 +13,21 @@
 :alt: Comparison of OpenFold and experimental structures on 5sgz (left), 3hfm (bottom right), 7ogs (top right)
 ```
 
-Welcome to the Documentation for [OpenFold3-preview](https://github.com/aqlaboratory/openfold-3), a biological structure prediction model based on DeepMind's 
+Welcome to the Documentation for [OpenFold3-preview](https://github.com/aqlaboratory/openfold-3), a biological structure prediction model based on DeepMind's
 [AlphaFold3](https://github.com/google-deepmind/alphafold3). Developed under a fully open source (Apache 2) license.
 
 ## Quick-Start Guide
 
 1. Install OpenFold3 using our pip package, {doc}`more details here <Installation>`
 ```bash
-pip install openfold3 
+pip install openfold3
 ```
 
 2. Setup your installation of OpenFold3 and download parameters with our script:
 ```bash
 setup_openfold
-``` 
-3. Make your first prediction. Note that you may need to {ref}`configure environment variables <installation-environment-variables>`. 
+```
+3. Make your first prediction. Note that you may need to {ref}`configure environment variables <installation-environment-variables>`.
 ```bash
 run_openfold predict --query-json=examples/example_inference_inputs/query_ubiquitin.json
 ```
