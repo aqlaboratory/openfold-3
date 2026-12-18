@@ -15,7 +15,9 @@
 import numpy as np
 
 from openfold3.core.data.resources.residues import (
+    RESTYPE_INDEX_3,
     MoleculeType,
+    get_restype_idx_with_molecule_type_unknown,
     map_str_array_to_idx_array,
 )
 
@@ -33,3 +35,23 @@ def test_protein_msa_keeps_threonine():
     idx = map_str_array_to_idx_array(np.array([list("T")]), MoleculeType.PROTEIN)
     rna_idx = map_str_array_to_idx_array(np.array([list("U")]), MoleculeType.RNA)
     assert idx[0, 0] != rna_idx[0, 0]
+
+
+def test_non_standard_residues_map_to_their_molecule_types_unknown():
+    res_names = np.array(["PSU", "5CM", "SEP", "ATP", "U", "DC", "GLY"])
+    molecule_types = np.array(
+        [
+            MoleculeType.RNA,
+            MoleculeType.DNA,
+            MoleculeType.PROTEIN,
+            MoleculeType.LIGAND,
+            MoleculeType.RNA,
+            MoleculeType.DNA,
+            MoleculeType.PROTEIN,
+        ]
+    )
+    idx = get_restype_idx_with_molecule_type_unknown(res_names, molecule_types)
+    expected = [
+        RESTYPE_INDEX_3[name] for name in ["N", "DN", "UNK", "UNK", "U", "DC", "GLY"]
+    ]
+    np.testing.assert_array_equal(idx, expected)
