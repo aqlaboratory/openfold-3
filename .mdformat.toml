@@ -1,0 +1,12 @@
+# Markdown formatting (https://mdformat.readthedocs.io), run with `mdformat .`.
+# The mdformat-myst plugin keeps the MyST syntax used by the Sphinx docs
+# ({directive} fences, roles, targets) and mdformat-gfm keeps GitHub tables
+# and task lists. MyST colon fences (:::) are not supported by mdformat-myst and
+# get escaped, so write directives with backtick fences instead.
+# Python code blocks inside markdown are formatted by `ruff format`.
+wrap = "keep"     # don't reflow prose
+number = true     # keep 1. 2. 3. list numbering instead of 1. 1. 1.
+end_of_line = "lf"
+# mdformat does not read .gitignore; skip environments and build output.
+# (`exclude` needs mdformat running on Python >= 3.13, as in the pixi envs.)
+exclude = [".pixi/**", ".venv/**", "docs/build/**", "**/node_modules/**"]

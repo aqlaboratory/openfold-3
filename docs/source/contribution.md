@@ -8,7 +8,7 @@ To make a contribution, you should first set up your repository, then submit a p
 
 1. Set up your repository:
 
-   ::::{admonition} Instructions
+   ````{admonition} Instructions
    1. Make a personal fork of the openfold-3 repository.
    2. Clone your fork. The clone uses your fork as the `origin` remote.
    3. To sync your fork with the OpenFold repository, add an `upstream` remote once:
@@ -60,12 +60,12 @@ To make a contribution, you should first set up your repository, then submit a p
       setup_openfold
       pytest openfold3/tests/*
       ```
-   ::::
+   ````
 
 2. Write the changes you want to make. See [\#good-first-issues](https://github.com/aqlaboratory/openfold-3/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22good%20first%20issue%22) for some ideas of where to start.
 3. Test your changes
 
-   ::::{admonition} Instructions
+   ````{admonition} Instructions
    1. Include unit tests to test your changes. If you have limited experience writing tests, we can help. A good starting point is to convert the examples that you used to verify that your changes work into individual test cases
    2. Run all the unit tests, make sure they pass
 
@@ -81,7 +81,7 @@ To make a contribution, you should first set up your repository, then submit a p
       pytest openfold3/tests/*
       ```
    3. If you are adding a new feature, consider adding documentation. It can help make your feature more discoverable.. If you are unsure where to place the documentation, the core team can provide suggestions during review.
-   ::::
+   ````
 
 4. Format the changes. In the OpenFold project, we use Ruff as our Linting tool. You can run Ruff in the same environment with.
 
@@ -96,6 +96,8 @@ To make a contribution, you should first set up your repository, then submit a p
     ```shell
     ruff format && ruff check --fix
     ```
+
+    If you changed any markdown files (e.g. the documentation), also run `mdformat .` (`pixi run -e openfold3-base mdformat .` with pixi). `ruff format` formats the Python code blocks in markdown files, and mdformat formats the rest.
 
 5. Open a Pull Request (PR) with your change. See this developer’s guide for making a [PR from your fork of the repo](https://www.contribution-guide.org/#preparing-your-fork).
 
