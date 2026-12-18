@@ -2575,3 +2575,30 @@ All three tracked jobs passed clean, main unchanged at `c474666` since 12-16. Se
 | test-pixi-amd | **SKIPPED** | — | same guard |
 
 Expected skip on the secondary slot (intended for other repos, not `aqlaboratory/openfold-3`) — same pattern as every prior night in this log. Does not affect the day's coverage line above (based on the primary slot, run #461, per this log's established convention). Confirms the primary/secondary slot assignment fresh for tonight: `17 3 * * *` executed jobs (run #461), `17 4 * * *` had all jobs skipped (run #462) — consistent with every prior night in this log.
+
+## 2026-12-18
+
+### Run #463 — primary nightly (schedule `17 3 * * *`, main @ `9cfcd359` (merge PR #543 "feat/skip-existing-per-seed", changed since `c474666`, 12-16/12-17), [50216367734](https://github.com/aqlaboratory/openfold-3/actions/runs/50216367734))
+
+| Job | State | Duration | Notes |
+|-----|-------|----------|-------|
+| test-pixi-cuda-brev (openfold3-cuda12) | **FAILED** | 38m10s | `test-openfold-docker-pixi` 03:25:23–04:03:33. `start-brev-runner` 03:20:18–03:25:22 (5m04s), `stop-brev-runner` 04:03:40–04:14:54 (11m14s), both clean. |
+| test-pixi-cuda-brev (openfold3-cuda13) | **FAILED** | 36m12s | `test-openfold-docker-pixi` 03:25:29–04:01:41. `start-brev-runner` 03:20:39–03:25:28 (4m49s), `stop-brev-runner` 04:01:48–04:08:07 (6m19s), both clean. |
+| test-pixi-amd (openfold3-rocm7) | **FAILED** | 22m21s | `test-openfold-docker-pixi-amd` 03:20:18–03:42:39. |
+
+**2026-12-18: 0/3 passed · 0 skipped · 0 queued · 3 need attention · 0 cleanup failure**
+
+rocm10 (informational, not in N/3): **FAILED** — `test-openfold-docker-pixi-amd` 03:42:41–04:05:55 (23m14s), job [154882339105](https://github.com/aqlaboratory/openfold-3/actions/runs/50216367734/job/154882339105). Same `code`-class failure as the three tracked jobs below (see `test-failures.md`): `FAILED openfold3/tests/inference/test_inference_full.py::test_inference_writes_outputs[msa-no_templates-ubiquitin] - requests.exceptions.ConnectionError: HTTPSConnectionPool(host='api.colabfold.com', port=443): Read timed out.`
+
+Both `stop-brev-runner` cleanup jobs succeeded clean tonight (durations above) — no cleanup failure, no orphaned-Brev-instance risk. `start-brev-runner` also succeeded both legs.
+
+All four GPU legs (both Brev CUDA legs, AMD `rocm7`, and the out-of-scope `rocm10`) failed tonight on the same root cause: the external ColabFold MSA server (`api.colabfold.com`) timed out on the read for the very first MSA-dependent test (`test_inference_writes_outputs[msa-no_templates-ubiquitin]`), surfacing as `requests.exceptions.ConnectionError` wrapping `urllib3.exceptions.ReadTimeoutError`. On the two Brev legs this cascaded into further `FAILED` verdicts on every other MSA-dependent test in the same worker (`msa-templates-ubiquitin`, `msa-templates-query_single_protein_single_ligand`, and `test_pocket_constraint_localizes_ligand`, which also calls the MSA server) rather than hanging — each job reached a normal pytest exit with a `short test summary info` block, so this does not match this log's `msa-hang` shape (no `CANCELLED` at a timeout cap, no literal `TimeoutError: MSA server` text) and instead matches `code` per the signature table (a pytest `FAILED` line naming a test with an exception from library code). Main also changed since 12-17 (PR #543), but the failure signature points to an external-service outage, not a code regression from that merge — none of the failing tests exercise the skip-existing-per-seed change, and the failure mode (external HTTPS read timeout) is identical across all four independent legs/runners. **Flagged for a human:** confirm whether `api.colabfold.com` had a known outage/degradation window around 2026-12-18 03:38–04:06 UTC; if the MSA server is healthy now, this likely needs no code fix, just a re-run. Logged in `test-failures.md` (not `aws-outage-failures.md` — no AWS/Brev capacity signature present).
+
+### Run #464 — secondary nightly (schedule `17 4 * * *`, main @ `9cfcd359` (unchanged), [50223801703](https://github.com/aqlaboratory/openfold-3/actions/runs/50223801703))
+
+| Job | State | Duration | Notes |
+|-----|-------|----------|-------|
+| test-pixi-cuda-brev | **SKIPPED** | — | `if:` guard: `github.event_name != 'schedule' \|\| (vars.RUN_NIGHTLY == 'true' && github.event.schedule == vars.NIGHTLY_CRON)` evaluated false on this slot (`17 4 * * *`) — job-level skip before matrix expansion |
+| test-pixi-amd | **SKIPPED** | — | same guard |
+
+Expected skip on the secondary slot (intended for other repos, not `aqlaboratory/openfold-3`) — same pattern as every prior night in this log. Does not affect the day's coverage line above (based on the primary slot, run #463, per this log's established convention). Confirms the primary/secondary slot assignment fresh for tonight: `17 3 * * *` executed jobs (run #463), `17 4 * * *` had all jobs skipped (run #464) — consistent with every prior night in this log.

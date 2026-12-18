@@ -1480,3 +1480,32 @@ All three tracked jobs ran clean on the first main-branch change since 12-09 (PR
 ### Assessment
 
 All three tracked jobs ran clean, main unchanged at `c474666` since 12-16 — no code-regression signal. Both `stop-brev-runner` cleanup jobs succeeded on both legs, no orphaned-Brev-instance risk. The only incident tonight is the out-of-scope `rocm10` leg again grazing its 60-minute cap with no diagnostic signature, now for a second consecutive night (first on 12-16). **Flagged for a human:** this is no longer a one-off — check whether the `rocm10` suite's typical runtime has crept close to 60 minutes on its own (in which case the cap may need raising) or whether something is genuinely hanging after the last `PASSED` on both nights.
+
+## 2026-12-18
+
+**Cause:** `code` — the external ColabFold MSA server (`api.colabfold.com`) timed out on the read for the first MSA-dependent test, surfacing as `requests.exceptions.ConnectionError`/`ReadTimeoutError`, on **all four** GPU legs: both tracked Brev CUDA legs, tracked AMD `rocm7`, and the out-of-scope `rocm10` informational leg. 0/3 tracked jobs passed.
+
+- **Run ID:** [50216367734](https://github.com/aqlaboratory/openfold-3/actions/runs/50216367734) (run #463, primary nightly, schedule `17 3 * * *`)
+- **Branch:** main @ `9cfcd359` (merge PR #543 "feat/skip-existing-per-seed", changed since `c474666`, 12-16/12-17)
+
+### Failed jobs
+
+| Job | Job ID | Time | Notes |
+|-----|--------|------|-------|
+| `test-pixi-amd (openfold3-rocm7) / test-openfold-docker-pixi-amd` | 154872960830 | 03:20:18–03:42:39 (22m21s; "Run integration test" step) | **FAILED** — single test failure: `FAILED openfold3/tests/inference/test_inference_full.py::test_inference_writes_outputs[msa-no_templates-ubiquitin] - requests.exceptions.ConnectionError: HTTPSConnectionPool(host='api.colabfold.com', port=443): Read timed out.` No `InsufficientInstanceCapacity` (`aws-capacity`), no CUDA-busy message (`gpu-unavailable`), never stuck `QUEUED` (`runner-offline`), job concluded `failure` not `cancelled` and the literal text `TimeoutError: MSA server` is absent (`msa-hang` does not match despite the superficial MSA-timeout shape), no checkpoint/pickle error (`parameter-cache`), no build/push failure (`build-push`). Matches `code`: a pytest `FAILED` line naming a test with an exception (`requests.exceptions.ConnectionError`) from library code. |
+| `test-pixi-cuda-brev (openfold3-cuda12) / test-openfold-docker-pixi` | 154875184281 | 03:25:23–04:03:33 (38m10s; "Run integration test" step) | **FAILED** — four `FAILED` verdicts in this worker's short test summary, all the same root cause cascading through every remaining MSA-dependent test: `test_inference_writes_outputs[msa-no_templates-ubiquitin]`, `test_inference_writes_outputs[msa-templates-ubiquitin]`, `test_inference_writes_outputs[msa-templates-query_single_protein_single_ligand]`, `test_pocket_constraint_localizes_ligand` — each `- requests.exceptions.ConnectionError: HTTPSConnectionPool(host='api.colabfold.com', port=443): Read timed out.` Same signature-table elimination as above; classified `code`. |
+| `test-pixi-cuda-brev (openfold3-cuda13) / test-openfold-docker-pixi` | 154875228826 | 03:25:29–04:01:41 (36m12s; "Run integration test" step) | **FAILED** — three `FAILED` verdicts, same cascade: `test_inference_writes_outputs[msa-no_templates-ubiquitin]`, `test_inference_writes_outputs[msa-templates-ubiquitin]`, `test_pocket_constraint_localizes_ligand` — each `- requests.exceptions.ConnectionError: HTTPSConnectionPool(host='api.colabfold.com', port=443): Read timed out.` Classified `code`. |
+| `test-pixi-amd (openfold3-rocm10) / test-openfold-docker-pixi-amd` (out-of-scope leg) | 154882339105 | 03:42:41–04:05:55 (23m14s; "Run integration test" step) | **FAILED** — same single-test signature as `rocm7`: `FAILED openfold3/tests/inference/test_inference_full.py::test_inference_writes_outputs[msa-no_templates-ubiquitin] - requests.exceptions.ConnectionError: HTTPSConnectionPool(host='api.colabfold.com', port=443): Read timed out.` Classified `code`. |
+
+### Passing / clean jobs
+
+| Job | Status | Job ID | Duration |
+|-----|--------|--------|----------|
+| `test-pixi-cuda-brev (openfold3-cuda12) / start-brev-runner` | **success** | 154872960454 | 5m04s (03:20:18–03:25:22) |
+| `test-pixi-cuda-brev (openfold3-cuda13) / start-brev-runner` | **success** | 154872960806 | 4m49s (03:20:39–03:25:28) |
+| `test-pixi-cuda-brev (openfold3-cuda12) / stop-brev-runner` | **success** | 154890737916 | 11m14s (04:03:40–04:14:54) |
+| `test-pixi-cuda-brev (openfold3-cuda13) / stop-brev-runner` | **success** | 154889984738 | 6m19s (04:01:48–04:08:07) |
+
+### Assessment
+
+All four GPU legs failed on the exact same external dependency — an `api.colabfold.com` read timeout on the first MSA-dependent test of the night (03:38–04:06 UTC window across the legs, since the AMD legs ran the suite sequentially on the shared box). This is not a `runner-offline`/`aws-capacity`/`gpu-unavailable` pattern (all four runners/instances started and built cleanly; the failure is purely in an outbound HTTPS call to the external ColabFold service) and does not resemble `msa-hang` (no job was cancelled at a timeout cap — every job reached a normal pytest exit with a `FAILED` short-test-summary line). Main changed since 12-17 (PR #543, "skip-existing-per-seed"), but none of the failing tests exercise that change, and the identical external-timeout signature across four independent runners/instances points to a transient outage or rate-limit on the ColabFold MSA server rather than a code regression. Both `stop-brev-runner` cleanup jobs still succeeded cleanly on both legs — no cleanup failure, no orphaned-Brev-instance risk. **Flagged for a human:** check whether `api.colabfold.com` had a known outage/degradation window around 2026-12-18 03:38–04:06 UTC; if it's healthy now this most likely just needs a re-run, not a code fix.
