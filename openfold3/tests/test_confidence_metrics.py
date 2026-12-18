@@ -267,9 +267,9 @@ class TestConfidenceMetrics(unittest.TestCase):
             **ptm_kwargs,
         )["chain_ptm"]
 
-        self.assertEqual(set(padded.keys()), {1, 2})
+        assert set(padded.keys()) == {1, 2}
         for cid in (1, 2):
-            self.assertTrue(torch.allclose(padded[cid], unpadded[cid], atol=1e-6))
+            assert torch.allclose(padded[cid], unpadded[cid], atol=1e-6)
 
     def test_compute_chain_pair_iptm_ignores_padded_tokens(self):
         # Padding tokens (asym_id 0, token_mask 0) must not create bogus chain pairs
@@ -306,21 +306,17 @@ class TestConfidenceMetrics(unittest.TestCase):
             **ptm_kwargs,
         )
 
-        self.assertEqual(set(padded["chain_pair_iptm"].keys()), {"(1,2)"})
-        self.assertEqual(set(padded["bespoke_iptm"].keys()), {"(1,2)"})
-        self.assertTrue(
-            torch.allclose(
-                padded["chain_pair_iptm"]["(1,2)"],
-                unpadded["chain_pair_iptm"]["(1,2)"],
-                atol=1e-6,
-            )
+        assert set(padded["chain_pair_iptm"].keys()) == {"(1,2)"}
+        assert set(padded["bespoke_iptm"].keys()) == {"(1,2)"}
+        assert torch.allclose(
+            padded["chain_pair_iptm"]["(1,2)"],
+            unpadded["chain_pair_iptm"]["(1,2)"],
+            atol=1e-6,
         )
-        self.assertTrue(
-            torch.allclose(
-                padded["bespoke_iptm"]["(1,2)"],
-                unpadded["bespoke_iptm"]["(1,2)"],
-                atol=1e-6,
-            )
+        assert torch.allclose(
+            padded["bespoke_iptm"]["(1,2)"],
+            unpadded["bespoke_iptm"]["(1,2)"],
+            atol=1e-6,
         )
 
     def test_compute_chain_metrics_all_masked(self):
@@ -340,13 +336,13 @@ class TestConfidenceMetrics(unittest.TestCase):
             has_frame=has_frame,
             **ptm_kwargs,
         )
-        self.assertEqual(ptm["chain_ptm"], {})
+        assert ptm["chain_ptm"] == {}
 
         pair = compute_chain_pair_iptm(
             batch=batch, logits=logits, has_frame=has_frame, **ptm_kwargs
         )
-        self.assertEqual(pair["chain_pair_iptm"], {})
-        self.assertEqual(pair["bespoke_iptm"], {})
+        assert pair["chain_pair_iptm"] == {}
+        assert pair["bespoke_iptm"] == {}
 
     def test_compute_chain_pair_iptm_single_chain_padded_is_empty(self):
         # A padded single chain must not pair with padding asym_id 0.
@@ -367,8 +363,8 @@ class TestConfidenceMetrics(unittest.TestCase):
             bin_max=32,
             no_bins=64,
         )
-        self.assertEqual(pair["chain_pair_iptm"], {})
-        self.assertEqual(pair["bespoke_iptm"], {})
+        assert pair["chain_pair_iptm"] == {}
+        assert pair["bespoke_iptm"] == {}
 
     def test_compute_has_clash_ignores_masked_atoms_in_polymer_check(self):
         # A masked non-polymer atom sharing a polymer chain's asym_id must not
@@ -392,7 +388,7 @@ class TestConfidenceMetrics(unittest.TestCase):
             violation_abs=1,
             violation_frac=0.5,
         )
-        self.assertTrue(torch.allclose(has_clash, torch.tensor([1.0])))
+        assert torch.allclose(has_clash, torch.tensor([1.0]))
 
 
 if __name__ == "__main__":
