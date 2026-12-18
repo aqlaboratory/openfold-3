@@ -49,7 +49,8 @@ dependencies = [
     "tqdm",
     "typing-extensions",
     "lmdb",
-    "geometric-nn-ops-torch>=0.2",
+    # TODO: back to geometric-nn-ops-torch>=0.2 once it is on PyPI.
+    "geometric-nn-ops-torch @ https://github.com/AMDResearch/geometric-nn-ops/archive/d06374537bdcfa6db7ad746a854eaee7fc1d00d4.tar.gz",
 ]
 
 optional-dependencies.dev = [

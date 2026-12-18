@@ -2826,6 +2826,7 @@ openfold3/core/model/primitives/attention.py:0: error: Function is missing a typ
 openfold3/core/model/primitives/attention.py:0: error: Missing type arguments for generic type "list"  [type-arg]
 openfold3/core/model/primitives/attention.py:0: error: Module "torch.amp" does not explicitly export attribute "autocast"  [attr-defined]
 openfold3/core/model/primitives/attention.py:0: error: Module "torch.amp" does not explicitly export attribute "autocast"  [attr-defined]
+openfold3/core/model/primitives/attention.py:0: error: Returning Any from function declared to return "Tensor"  [no-any-return]
 openfold3/core/model/primitives/attention.py:0: error: Untyped decorator makes function "_deepspeed_evo_attn" untyped  [untyped-decorator]
 openfold3/core/model/primitives/attention.py:0: error: Untyped decorator makes function "_triton_triangle_attn" untyped  [untyped-decorator]
 openfold3/core/model/primitives/attention.py:0: error: Untyped decorator makes function "softmax_no_cast" untyped  [untyped-decorator]
