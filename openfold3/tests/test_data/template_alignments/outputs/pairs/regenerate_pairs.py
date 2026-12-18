@@ -12,6 +12,7 @@ that the parity tests outlive the parsers that produced them.
 """
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -49,7 +50,9 @@ def main() -> None:
     for name, query_row in QUERY_ROW.items():
         parser = StoParser(max_sequences=5)
         templates = parser((INPUTS / name).read_text(), QUERY_SEQUENCE)
-        hits = {
+        # dict[str, Any], as in msa_helpers: numpy types savez's **kwds against
+        # both allow_pickle and the arrays, so a narrower value type is rejected
+        hits: dict[str, Any] = {
             f"{t.entry_id}_{t.chain_id}": pairs(t)
             for t in templates.values()
             if f"{t.entry_id}_{t.chain_id}" != query_row
