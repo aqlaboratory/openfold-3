@@ -112,6 +112,10 @@ welcome pull requests from the community.
 
 In addition, we offer a [public Slack channel](https://join.slack.com/t/openfoldworkspace/shared_invite/zt-40rax5ape-96NkpN_EYgp5~vELu_IdQg) for discussions and questions around OpenFold3.
 
+## LICENSE
+
+The OpenFold3 code and model parameters are released under the Apache License 2.0 and may be used for academic and commercial purposes.
+
 ## Citing this Work
 
 If you use OpenFold3-preview in your research, please cite the following:
