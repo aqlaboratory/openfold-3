@@ -4,7 +4,6 @@ about: Suggest an idea for this project
 title: ''
 labels: 'enhancement'
 assignees: ''
-
 ---
 
 **Is your feature request related to a problem? Please describe.**
@@ -23,4 +22,3 @@ _OpenFold Consortium Members⭐️:_ Please make use of the `OpenFold Consortium
 
 **Feature Assistance**
 Let us know if you are interested in working on this idea yourself with expert guidance/assistance, or in working together with us on this feature idea.
-

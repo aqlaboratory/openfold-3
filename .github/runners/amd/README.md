@@ -5,10 +5,10 @@ The `test-pixi-amd` jobs in
 run on a persistent AMD GPU box (`runs-on: [self-hosted, amd-gpu]`). This
 directory holds what is needed to set that box up again.
 
-| File | Purpose |
-|---|---|
-| `gha-runner@.service` | systemd user unit that starts a runner at boot, inside a `screen` session |
-| `buildkitd.toml` | storage cap for the shared `openfold3-ci` buildx builder; applied by the workflow |
+| File                  | Purpose                                                                           |
+| --------------------- | --------------------------------------------------------------------------------- |
+| `gha-runner@.service` | systemd user unit that starts a runner at boot, inside a `screen` session         |
+| `buildkitd.toml`      | storage cap for the shared `openfold3-ci` buildx builder; applied by the workflow |
 
 The runner lives in `~/actions-runner-public` under the runner user's home and
 is registered to `aqlaboratory/openfold-3` as `omsf-amd-aupcloud`.

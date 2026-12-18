@@ -59,6 +59,10 @@ optional-dependencies.dev = [
     "pytest-regressions",
     "pytest-vcr",
     "ruff==0.16.0",  # keep in sync with pixi.toml
+    # markdown formatting; keep in sync with pixi.toml and the lint CI workflow
+    "mdformat==1.0.0",
+    "mdformat-myst==0.3.0",
+    "mdformat-gfm==1.0.0",
     "mypy",
     "mypy-baseline",
     "pre-commit",
@@ -139,7 +143,10 @@ CUDACXX = "/usr/local/cuda/bin/nvcc"
 
 [tool.ruff]
 line-length = 88
-extend-exclude = ["docs"]
+# Also format the Python code blocks inside markdown files (ruff only formats
+# them; it does not lint them). The markdown itself is formatted by mdformat,
+# configured in .mdformat.toml.
+extend-include = ["*.md"]
 
 [tool.ruff.lint]
 select = [

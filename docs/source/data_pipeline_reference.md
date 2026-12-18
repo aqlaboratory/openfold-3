@@ -11,16 +11,23 @@ For detailed format specifications on the metadata and training/validation datas
 ```
 
 ```{figure} ../imgs/data_pipeline_overview.png
-:class: only-light
-:alt: Data Pipeline Overview
+---
+class: only-light
+alt: Data Pipeline Overview
+---
 ```
+
 ```{figure} ../imgs/data_pipeline_overview_dark.png
-:class: only-dark
-:alt: Data Pipeline Overview
+---
+class: only-dark
+alt: Data Pipeline Overview
+---
 ```
 
 ## 1. PDB Preprocessing
+
 ### 1.1 Structure Download
+
 Structure preprocessing recursively discovers `.cif` files below the input directory. Each file must have a unique filename stem because the stem is used as its structure ID and output directory name. We provide an example download script at [scripts/download_pdb_mmcif.sh](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/download_pdb_mmcif.sh).
 
 ### 1.2 CCD Preprocessing (recommended but optional)
@@ -37,6 +44,7 @@ python scripts/data_preprocessing/preprocess_ccd_biotite.py components.cif compo
 ```
 
 ### 1.3 Structure Preprocessing
+
 The core structure preprocessing converts raw PDB mmCIF files into an efficient `.npz` format storing Biotite `AtomArray`s, as well as a JSON index of all PDB contents. It performs the following steps:
 
 - **Parsing** structures using Biotite (bioassembly expansion, bond reading, chain renumbering to numerical IDs, entity/chain/molecule type assignment)
@@ -71,6 +79,7 @@ metadata.json
 ## 2. Alignments
 
 ### 2.1 MSA Generation
+
 AlphaFold3 training requires MSA generation against several sequence databases. This is computationally demanding and should be expected to take long for larger datasets.
 
 Script: [scripts/snakemake_msa/MSA_Snakefile](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/snakemake_msa/MSA_Snakefile)
@@ -102,6 +111,7 @@ pdb_msas_completed/
 ```
 
 (msa-representatives-file)=
+
 ### 2.2 MSA Representatives File
 
 Since MSAs only need to be generated per unique sequence, we use a "representatives file" to map each MSA directory name to its query sequence. This is used downstream to associate training chains with their corresponding MSA.
@@ -137,7 +147,8 @@ alignment_cache/
 ## 3. Dataset Cache Creation
 
 ### 3.1 Training Cache
-The metadata cache generated in PDB preprocessing creates an index of the whole PDB and is subsetted to a final training cache. Following AF3, we apply lightweight filtering (e.g., resolution <= 9.0 A, release date cutoffs), cluster chains and interfaces for balanced sampling during training, and map each chain to its corresponding MSA representative.
+
+The metadata cache generated in PDB preprocessing creates an index of the whole PDB and is subsetted to a final training cache. Following AF3, we apply lightweight filtering (e.g., resolution \<= 9.0 A, release date cutoffs), cluster chains and interfaces for balanced sampling during training, and map each chain to its corresponding MSA representative.
 
 Script: [scripts/data_preprocessing/create_pdb-weighted_training_dataset_cache.py](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/create_pdb-weighted_training_dataset_cache.py)
 
@@ -152,13 +163,15 @@ Clustering follows AF3 SI §2.5.3:
 Output: **training_cache.json\***
 
 ### 3.2 Validation Cache
-Similarly, we create a validation set with additional homology filtering against the training set, following AF3 SI §5.8. This applies stricter filtering (resolution <= 4.5 A, token limits) and labels each chain/interface with homology and metric eligibility information. Requires the training cache as input.
+
+Similarly, we create a validation set with additional homology filtering against the training set, following AF3 SI §5.8. This applies stricter filtering (resolution \<= 4.5 A, token limits) and labels each chain/interface with homology and metric eligibility information. Requires the training cache as input.
 
 Script: [scripts/data_preprocessing/create_pdb_validation_dataset_cache.py](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/create_pdb_validation_dataset_cache.py)
 
 Output: **validation_cache.json\***
 
 ## 4. Templates
+
 ### 4.1 Template Structure Preprocessing
 
 We preparse the raw potential template structures (typically the full PDB) into npz files for efficient DataLoader access.
@@ -183,11 +196,13 @@ template_structure_arrays/
 Every chain of the requested molecule types is written, whether or not it is ever a template hit, so the directory can be reused for any dataset. `chain_id_to_moltype.npz` maps each written chain to its molecule type; template precache creation reads it and skips entries without one, so keep it with the arrays.
 
 ### 4.2 Template Cache
+
 As the final step, template alignments are preprocessed per dataset (training and validation separately). This creates NPZ files storing template ranks, release dates, and residue-token correspondences, and adds the list of template IDs to the respective dataset cache.
 
 Script: [scripts/data_preprocessing/preprocess_template_alignments_new_of3.py](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/preprocess_template_alignments_new_of3.py)
 
 Inputs:
+
 - The dataset cache from step 3 (`training_cache.json` or the validation cache).
 - Template alignments: one `<rep_id>/colabfold_template.m8` per alignment representative, where `<rep_id>` is the chain's `alignment_representative_id` in the dataset cache. Template IDs must use label chain IDs (`<pdb_id>_<label_asym_id>`). ColabFold names its hits by author chain ID, which `align-msa-server` remaps to label chain IDs when it writes this layout.
 - The representatives FASTA, in the format of the {ref}`MSA representatives file <msa-representatives-file>`.
