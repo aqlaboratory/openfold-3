@@ -41,11 +41,7 @@ from tqdm import tqdm
 from openfold3.core.config import config_utils
 from openfold3.core.data.io.sequence.msa import parse_a3m
 from openfold3.core.data.primitives.sequence.hash import get_sequence_hash
-from openfold3.core.data.primitives.structure.metadata import (
-    get_author_to_label_chain_ids,
-)
 from openfold3.core.data.resources.residues import MoleculeType
-from openfold3.core.data.tools.rscb import fetch_label_to_author_chain_ids
 from openfold3.projects.of3_all_atom.config.inference_query_format import (
     InferenceQuerySet,
 )
@@ -718,18 +714,17 @@ def save_colabfold_mappings(
         )
 
 
-def remap_colabfold_template_chain_ids(
+def split_colabfold_template_hits(
     template_alignments: pd.DataFrame,
     m_with_templates: set[int],
     rep_ids: list[str],
     rep_id_to_m: dict[str, int],
 ) -> dict[str, pd.DataFrame]:
-    """Remap author chain IDs to label (``label_asym_id``) chain IDs.
+    """Splits ColabFold's combined hit table into one table per representative.
 
-    ColabFold returns template IDs with author-assigned chain IDs
-    (``pdb_strand_id``), but the rest of the pipeline expects mmCIF
-    ``label_asym_id``.  This function queries the RCSB PDB API to obtain
-    the mapping and rewrites the template IDs.
+    The template IDs are kept as ColabFold writes them, ``<pdb_id>_<author chain
+    ID>``: the hit tables are read by author chain ID, which the template metadata
+    index maps to the label chain ID of the structure it holds.
 
     Args:
         template_alignments: Raw template alignment DataFrame from ``pdb70.m8``.
@@ -738,63 +733,17 @@ def remap_colabfold_template_chain_ids(
         rep_id_to_m: Mapping from representative ID to ColabFold M-index.
 
     Returns:
-        Dictionary mapping ``rep_id`` to a DataFrame with remapped template IDs.
+        Dictionary mapping ``rep_id`` to the DataFrame of its hits, for the
+        representatives with hits.
     """
-    # Collect DataFrames per rep_id and accumulate unique PDB IDs
     per_rep: dict[str, pd.DataFrame] = {}
-    unique_pdb_ids: set[str] = set()
     for rep_id in rep_ids:
         m_i = rep_id_to_m[rep_id]
         if m_i not in m_with_templates:
             continue
-        chain_alns = template_alignments[template_alignments[0] == m_i]
-        top_n = chain_alns.copy()
-        per_rep[rep_id] = top_n
-        unique_pdb_ids.update(top_n[1].str.split("_").str[0])
-
-    # Fetch label->author mappings in one API call, then invert
-    label_to_author_maps = fetch_label_to_author_chain_ids(unique_pdb_ids)
-    author_to_label_maps = {
-        entry_id: get_author_to_label_chain_ids(l2a)
-        for entry_id, l2a in label_to_author_maps.items()
-    }
-
-    # Remap chain IDs, dropping rows whose author chain ID cannot be resolved
-    for top_n in per_rep.values():
-        remapped_ids = []
-        rows_to_drop: list[int] = []
-        for idx, template_id in zip(top_n.index, top_n[1]):
-            entry_id, author_chain_id = template_id.split("_")
-
-            author_to_label = author_to_label_maps.get(entry_id, {})
-            if not author_to_label:
-                # No RCSB chain mapping at all (e.g. obsolete/removed PDB).
-                # Fall back to using the author chain ID as the label chain ID.
-                logger.warning(
-                    f"No RCSB chain mapping found for {entry_id}. "
-                    f"This entry may be obsolete. Falling back to "
-                    f"author chain ID '{author_chain_id}' as label chain ID."
-                )
-                label_chain_id = author_chain_id
-            elif author_chain_id not in author_to_label:
-                logger.warning(
-                    f"Skipping template {template_id}: author chain "
-                    f"{author_chain_id} not found in {entry_id}. "
-                    f"Available author chains: "
-                    f"{sorted(author_to_label.keys())}"
-                )
-                rows_to_drop.append(idx)
-                continue
-            else:
-                label_chain_id = author_to_label[author_chain_id][0]
-
-            remapped_ids.append(f"{entry_id}_{label_chain_id}")
-
-        if rows_to_drop:
-            top_n.drop(index=rows_to_drop, inplace=True)
-            top_n.reset_index(drop=True, inplace=True)
-        top_n[1] = remapped_ids
-
+        per_rep[rep_id] = template_alignments[
+            template_alignments[0] == m_i
+        ].reset_index(drop=True)
     return per_rep
 
 
@@ -813,8 +762,7 @@ class ColabFoldQueryRunner:
             The user agent to use for the API calls.
         use_templates (bool):
             Whether to turn the template hits ColabFold returns alongside the main
-            MSA into per-chain template alignment files. This is the only step that
-            talks to the RCSB API, so it is skipped when templates are not used.
+            MSA into per-chain template hit tables.
     """
 
     def __init__(
@@ -898,8 +846,7 @@ class ColabFoldQueryRunner:
                 np.savez_compressed(npz_file, **msas_preparsed)
 
         # ColabFold returns pdb70.m8 template hits with every main-MSA query, whether
-        # or not templates are wanted. Only process them when they will be used: the
-        # chain-ID remap below is a network round trip to RCSB.
+        # or not templates are wanted. Only process them when they will be used.
         if not self.use_templates:
             return
 
@@ -931,16 +878,16 @@ class ColabFoldQueryRunner:
         if len(template_alignments) == 0:
             return
 
-        # 3) Remap author chain IDs -> label chain IDs via RCSB API
-        remapped = remap_colabfold_template_chain_ids(
+        # 3) Split the hits by representative, keeping ColabFold's author chain IDs
+        per_rep = split_colabfold_template_hits(
             template_alignments=template_alignments,
             m_with_templates=m_with_templates,
             rep_ids=self.colabfold_mapper.rep_ids,
             rep_id_to_m=self.colabfold_mapper.rep_id_to_m,
         )
 
-        # 4) Save remapped m8 files
-        for rep_id, df in remapped.items():
+        # 4) Save one m8 file per representative
+        for rep_id, df in per_rep.items():
             template_rep_dir = template_alignments_path / str(rep_id)
             template_rep_dir.mkdir(parents=True, exist_ok=True)
             df.to_csv(
@@ -1298,9 +1245,8 @@ def preprocess_colabfold_msas(
                 Whether to save the mappings to JSON files. Defaults to False.
         use_templates (bool, optional):
             Whether the run will use templates. When False, the template hits that
-            ColabFold returns are not converted into template alignment files, which
-            also skips the chain-ID remapping call to the RCSB API. Defaults to True
-            so that standalone MSA precomputation keeps producing them.
+            ColabFold returns are not written as per-chain hit tables. Defaults to
+            True so that standalone MSA precomputation keeps producing them.
 
     Returns:
         InferenceQuerySet:
