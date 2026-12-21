@@ -45,7 +45,7 @@ from openfold3.core.data.tools.colabfold_msa_server import (
     get_sequence_hash,
     preprocess_colabfold_msas,
     query_colabfold_msa_server,
-    remap_colabfold_template_chain_ids,
+    split_colabfold_template_hits,
 )
 from openfold3.projects.of3_all_atom.config.dataset_config_components import MSASettings
 from openfold3.projects.of3_all_atom.config.dataset_configs import (
@@ -56,26 +56,9 @@ from openfold3.projects.of3_all_atom.config.inference_query_format import (
     InferenceQuerySet,
 )
 
-_MOCK_FETCH_TARGET = (
-    "openfold3.core.data.tools.colabfold_msa_server.fetch_label_to_author_chain_ids"
-)
 _MOCK_QUERY_TARGET = (
     "openfold3.core.data.tools.colabfold_msa_server.query_colabfold_msa_server"
 )
-
-# Realistic label->author mappings for test PDB entries.
-# 1RNB: label B -> author A (protein), label A -> author C (DNA)
-# 4PQX: identity mapping
-_MOCK_LABEL_TO_AUTHOR = {
-    "1rnb": {"A": "C", "B": "A"},
-    "4pqx": {"A": "A"},
-    "test": {"A": "A", "B": "B", "C": "C"},
-}
-
-
-def _mock_fetch_label_to_author(pdb_ids):
-    """Return mock label->author mappings for known test PDB IDs."""
-    return {pid: _MOCK_LABEL_TO_AUTHOR.get(pid, {}) for pid in pdb_ids}
 
 
 def _make_m8_dataframe(template_ids: list[str], m_index: int = 101) -> pd.DataFrame:
@@ -152,58 +135,45 @@ class TestColabfoldMapping:
         assert ComplexGroup(order1).rep_id == ComplexGroup(order2).rep_id
 
 
-class TestRemapColabfoldTemplateChainIds:
-    """Tests for remap_colabfold_template_chain_ids (RCSB calls mocked)."""
+class TestSplitColabfoldTemplateHits:
+    """Tests for split_colabfold_template_hits."""
 
-    @patch(_MOCK_FETCH_TARGET, side_effect=_mock_fetch_label_to_author)
-    def test_remap_author_to_label(self, _mock_fetch):
-        """1rnb_A (author) should be remapped to 1rnb_B (label)."""
-        result = remap_colabfold_template_chain_ids(
+    def test_keeps_author_chain_ids(self):
+        """ColabFold's template IDs name author chains; they are written unchanged,
+        since the m8 reader looks hits up by author chain (1RNB: author A is label
+        B)."""
+        result = split_colabfold_template_hits(
             template_alignments=_make_m8_dataframe(["1rnb_A", "4pqx_A"]),
             m_with_templates={101},
             rep_ids=["rep1"],
             rep_id_to_m={"rep1": 101},
         )
 
-        assert "rep1" in result
-        remapped_ids = result["rep1"][1].tolist()
-        assert remapped_ids[0] == "1rnb_B"
-        assert remapped_ids[1] == "4pqx_A"
+        assert result["rep1"][1].tolist() == ["1rnb_A", "4pqx_A"]
 
-    @patch(_MOCK_FETCH_TARGET, side_effect=_mock_fetch_label_to_author)
-    def test_unknown_author_chain_skipped(self, _mock_fetch):
-        """When the author chain ID isn't in the API response, skip that template."""
-        result = remap_colabfold_template_chain_ids(
-            template_alignments=_make_m8_dataframe(["1rnb_Z"]),
-            m_with_templates={101},
-            rep_ids=["rep1"],
-            rep_id_to_m={"rep1": 101},
+    def test_splits_by_representative(self):
+        table = pd.concat(
+            [
+                _make_m8_dataframe(["1rnb_A"], m_index=101),
+                _make_m8_dataframe(["4pqx_A", "7qe7_A"], m_index=102),
+            ],
+            ignore_index=True,
         )
 
-        assert "rep1" in result
-        # The template with unmappable chain Z should be dropped
-        assert len(result["rep1"]) == 0
-
-    @patch(_MOCK_FETCH_TARGET, side_effect=_mock_fetch_label_to_author)
-    def test_unknown_chain_drops_only_bad_rows(self, _mock_fetch):
-        """Valid templates are kept; only unmappable ones are dropped."""
-        result = remap_colabfold_template_chain_ids(
-            template_alignments=_make_m8_dataframe(["1rnb_A", "1rnb_Z", "4pqx_A"]),
-            m_with_templates={101},
-            rep_ids=["rep1"],
-            rep_id_to_m={"rep1": 101},
+        result = split_colabfold_template_hits(
+            template_alignments=table,
+            m_with_templates={101, 102},
+            rep_ids=["rep1", "rep2"],
+            rep_id_to_m={"rep1": 101, "rep2": 102},
         )
 
-        assert "rep1" in result
-        remapped_ids = result["rep1"][1].tolist()
-        # 1rnb_Z dropped, 1rnb_A remapped to 1rnb_B, 4pqx_A kept
-        assert len(remapped_ids) == 2
-        assert remapped_ids[0] == "1rnb_B"
-        assert remapped_ids[1] == "4pqx_A"
+        assert result["rep1"][1].tolist() == ["1rnb_A"]
+        assert result["rep2"][1].tolist() == ["4pqx_A", "7qe7_A"]
+        assert result["rep2"].index.tolist() == [0, 1]
 
     def test_skips_rep_without_templates(self):
-        """Rep IDs not in m_with_templates should be skipped (no fetch needed)."""
-        result = remap_colabfold_template_chain_ids(
+        """Rep IDs not in m_with_templates are skipped."""
+        result = split_colabfold_template_hits(
             template_alignments=_make_m8_dataframe(["1rnb_A"]),
             m_with_templates={999},
             rep_ids=["rep1"],
@@ -298,12 +268,10 @@ class TestColabFoldQueryRunner:
         assert called_url == "https://api.colabfold.com/ticket/msa", called_url
         assert "//" not in called_url.split("://", 1)[1], "doubled slash in path"
 
-    @patch(_MOCK_FETCH_TARGET, side_effect=_mock_fetch_label_to_author)
     @patch(_MOCK_QUERY_TARGET)
     def test_runner_on_multimer_example(
         self,
         mock_query,
-        _mock_chain_map,
         tmp_path,
         multimer_query_set,
         multimer_sequences,
@@ -335,14 +303,12 @@ class TestColabFoldQueryRunner:
             assert (expected_unpaired_dir / f).exists()
             assert (expected_paired_dir / f).exists()
 
-    @patch(_MOCK_FETCH_TARGET, side_effect=_mock_fetch_label_to_author)
     @patch(_MOCK_QUERY_TARGET)
-    def test_templates_off_skips_rcsb_remap(
-        self, mock_query, mock_chain_map, tmp_path, multimer_query_set
+    def test_templates_off_skips_template_hits(
+        self, mock_query, tmp_path, multimer_query_set
     ):
-        """With use_templates=False the pdb70.m8 hits are ignored: no RCSB call, no
-        template directory. Regression for nightly CI failing a no-templates test
-        on an RCSB timeout."""
+        """With use_templates=False the pdb70.m8 hits are ignored: no template
+        directory."""
         mock_query.return_value = [">seq1\nAAA\n", ">seq2\nBBBBB\n"]
         self._make_dummy_template_file(tmp_path)
 
@@ -356,14 +322,12 @@ class TestColabFoldQueryRunner:
         )
         runner.query_format_main()
 
-        mock_chain_map.assert_not_called()
         assert (tmp_path / "main").exists()
         assert not (tmp_path / "template").exists()
 
-    @patch(_MOCK_FETCH_TARGET, side_effect=_mock_fetch_label_to_author)
     @patch(_MOCK_QUERY_TARGET)
-    def test_templates_on_runs_rcsb_remap(
-        self, mock_query, mock_chain_map, tmp_path, multimer_query_set
+    def test_templates_on_writes_template_hits(
+        self, mock_query, tmp_path, multimer_query_set
     ):
         """The default keeps producing template alignments (align-msa-server relies
         on it)."""
@@ -379,8 +343,16 @@ class TestColabFoldQueryRunner:
         )
         runner.query_format_main()
 
-        mock_chain_map.assert_called_once()
-        assert (tmp_path / "template").exists()
+        written = sorted((tmp_path / "template").glob("*/colabfold_template.m8"))
+        assert written
+        ids = [
+            line.split("\t")[1]
+            for f in written
+            for line in f.read_text().split("\n")
+            if line
+        ]
+        # ColabFold's template IDs are kept: the m8 reader resolves author chains
+        assert ids and set(ids) <= {"test_A", "test_B", "test_C"}
 
     @patch(_MOCK_QUERY_TARGET)
     def test_raw_output_is_saved_before_formatting(
@@ -483,7 +455,6 @@ class TestColabFoldQueryRunner:
         assert (output_directory / "raw/main/server-output.a3m").exists()
         assert processed.queries["query1"].chains[0].main_msa_file_paths == [saved_msa]
 
-    @patch(_MOCK_FETCH_TARGET, side_effect=_mock_fetch_label_to_author)
     @patch(_MOCK_QUERY_TARGET, side_effect=_construct_dummy_a3m)
     @pytest.mark.parametrize(
         "msa_file_format", ["a3m", "npz"], ids=lambda fmt: f"format={fmt}"
@@ -491,7 +462,6 @@ class TestColabFoldQueryRunner:
     def test_msa_generation_on_multiple_queries_with_same_name(
         self,
         mock_query,
-        _mock_chain_map,
         tmp_path,
         msa_file_format,
     ):
@@ -562,7 +532,6 @@ class TestColabFoldQueryRunner:
         msa_compute_settings.cleanup_workspace()
         assert expected_file.exists()
 
-    @patch(_MOCK_FETCH_TARGET, side_effect=_mock_fetch_label_to_author)
     @patch(_MOCK_QUERY_TARGET)
     @pytest.mark.parametrize(
         "msa_file_format", ["a3m", "npz"], ids=lambda fmt: f"{fmt}"
@@ -570,7 +539,6 @@ class TestColabFoldQueryRunner:
     def test_features_on_multiple_queries_with_same_name(
         self,
         mock_query,
-        _mock_chain_map,
         tmp_path,
         msa_file_format,
     ):
@@ -811,46 +779,6 @@ class TestQueryColabFoldServerValidation:
 
         assert len(result) == 2
         assert callback_paths == [tmp_path]
-
-
-class TestRemapObsoletePdb:
-    """Regression test for GitHub issue #170.
-
-    When ColabFold returns a template hit for an obsolete PDB (e.g. 7QE7),
-    the RCSB API returns no chain mapping.  The function should warn and
-    fall back to using the author chain ID as the label chain ID, rather
-    than crashing the entire run.
-    """
-
-    @staticmethod
-    def _mock_fetch_excluding_obsolete(pdb_ids):
-        """Simulate RCSB not returning data for obsolete PDB entries."""
-        known = {
-            "4pqx": {"A": "A"},
-        }
-        # Obsolete PDB "7qe7" is intentionally absent from known
-        return {pid: known[pid] for pid in pdb_ids if pid in known}
-
-    @patch(_MOCK_FETCH_TARGET)
-    def test_obsolete_pdb_falls_back(self, mock_fetch):
-        """Obsolete PDB with no RCSB mapping falls back to author chain ID."""
-        mock_fetch.side_effect = self._mock_fetch_excluding_obsolete
-
-        # Template hits include an obsolete PDB entry (7qe7)
-        df = _make_m8_dataframe(["7qe7_A", "4pqx_A"])
-
-        result = remap_colabfold_template_chain_ids(
-            template_alignments=df,
-            m_with_templates={101},
-            rep_ids=["rep1"],
-            rep_id_to_m={"rep1": 101},
-        )
-
-        remapped_ids = result["rep1"][1].tolist()
-        # Obsolete entry falls back to author chain ID
-        assert remapped_ids[0] == "7qe7_A"
-        # Non-obsolete entry is remapped normally
-        assert remapped_ids[1] == "4pqx_A"
 
 
 class TestQueryColabFoldServerFilesExtractionValidation:

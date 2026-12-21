@@ -91,7 +91,7 @@ query_A	1abc_A	85.7	14	2	0	1	14	50	63	1e-05	28.1
 query_A	2xyz_C	71.4	14	4	0	5	18	75	88	2e-03	22.3
 ```
 
-The chain IDs in column 2 are read as **label** chain IDs (`label_asym_id`). The hit tables of the Colabfold server name author chain IDs; they are remapped to label chain IDs when the server's results are written.
+The chain IDs in column 2 are read as **author** chain IDs (`auth_asym_id`), as in the hit tables of the Colabfold server and the hit names of `sto` and `a3m` files; the template metadata index maps each to the label chain ID of the structure it holds. The `colabfold_template.m8` hit tables that earlier versions of OpenFold3 saved from the Colabfold server named label chain IDs instead; where an entry's label and author chain IDs differ, they now point at other chains, so query the Colabfold server again rather than reuse them.
 
 Since `m8` files contain no alignments, each hit's chain sequence is taken from its structure and aligned to the query with Kalign when the inference inputs are prepared. The result is written as an alignment under `<output_directory>/template_alignments/` and used from then on; the query file and the logged query set keep the `.m8` path. With an explicitly set `output_directory`, the converted alignments are kept after the run; the default template directory, which an inference run creates for itself, is removed after the run when `cleanup_msa_dir` is `true` (see {ref}`Saving MSA outputs <34-saving-msa-outputs>`).
 

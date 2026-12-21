@@ -65,6 +65,7 @@ from openfold3.tests.utils.template_helpers import (
     TRAINING_QUERY,
     make_metadata,
     make_query_atom_array,
+    metadata_index,
     template_metadata_for,
     write_template_alignment,
     write_training_template_fixture,
@@ -349,6 +350,86 @@ def _m8(path: Path, template_ids) -> Path:
         }
     ).to_csv(path, sep="\t", header=False, index=False)
     return path
+
+
+#: 7VDO: one entity of four chains whose label and author chain IDs are ordered
+#: differently, label -> author A -> D, B -> A, C -> B, D -> C (RCSB's per-chain
+#: records). Every author chain ID is also another chain's label chain ID, so reading
+#: a hit's chain ID as the wrong kind finds a chain, just not the hit's. The
+#: sequences are made distinct here to tell the chains apart.
+VDO_LABEL_TO_AUTHOR = {"A": "D", "B": "A", "C": "B", "D": "C"}
+VDO_SEQUENCES = {
+    "A": "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVK",
+    "B": "GSHMSLFDKLVSAAGEELRRQGVPVSIEELEAAAEGRPLPIIRVAPLREAWERLGEDV",
+    "C": "MDELLKQAIEEAKRRGDTPVVVHLEGLDKSRAEELARRLAEEGFRVVVIRPDDPELAK",
+    "D": "SNAMTQYRLLVIDDDPTLRELLARVLEREGYEVLTAENGEEALRLLREHRPDLVLLDI",
+}
+
+
+@pytest.mark.parametrize("author", sorted(VDO_LABEL_TO_AUTHOR.values()))
+def test_m8_hits_are_read_by_author_chain(tmp_path, author):
+    """An m8 hit names its chain by author chain ID, as ColabFold writes it, and the
+    metadata index maps it to its label chain, whose structure is used.
+
+    Replaces the RCSB lookup that paired an entity's sorted label and author chain
+    IDs by position, which gave 7VDO the identity: a hit on author chain B was taken
+    from label chain B, which is author chain A.
+    """
+    label = {a: lbl for lbl, a in VDO_LABEL_TO_AUTHOR.items()}[author]
+    index = metadata_index(
+        make_metadata("7vdo", a, lbl, VDO_SEQUENCES[lbl])
+        for lbl, a in VDO_LABEL_TO_AUTHOR.items()
+    )
+    query = VDO_SEQUENCES[label]
+
+    reader = ti.M8HitRowReader(
+        _m8(tmp_path / "hits.m8", [f"7vdo_{author}"]), query, index
+    )
+    (row,) = reader.read(1)
+
+    assert row.name == f"7vdo_{author}/1-{len(query)}"
+    # The row is built from the sequence of the hit's own chain: the query's
+    assert row.aligned == query.encode()
+
+
+FDL_DIR = (
+    Path(openfold3.__file__).parent
+    / "tests"
+    / "test_data"
+    / "template_preprocessing"
+    / "1fdl"
+)
+
+
+@pytest.mark.parametrize(
+    "rep_id, hits",
+    [
+        # Light and heavy chain: author L and H are label A and B
+        ("1fdl_A", ["1fdl_L", "1qbl_L", "1jhk_L"]),
+        ("1fdl_B", ["1fdl_H", "1qbl_H", "3hfm_H"]),
+    ],
+)
+def test_colabfold_hit_tables_find_their_chains(
+    template_metadata_fixture, tmp_path, rep_id, hits
+):
+    """ColabFold's hit tables, which name author chains, find every hit in the
+    metadata index built from the deposited mmCIFs. Read by label chain ID, none of
+    these was found (1fdl has no label chain L or H)."""
+    fasta = (FDL_DIR / "representatives.fasta").read_text().split(">")[1:]
+    query = dict(entry.split("\n", 1) for entry in fasta)[rep_id].replace("\n", "")
+    m8 = FDL_DIR / "template_alignments" / rep_id / "colabfold_template.m8"
+    query_set = _query_set(m8, sequence=query)
+    tps = _tps(
+        tmp_path,
+        metadata_path=template_metadata_fixture.metadata_path,
+        structure_array_directory=template_metadata_fixture.structure_array_directory,
+    )
+
+    prepare_inference_template_inputs(query_set, TEMPLATE, tps)
+
+    converted = Path(tps.run_alignment_paths[m8_override_key(m8, query)])
+    headers = converted.read_text().splitlines()[::2]
+    assert [h[1:].split("/")[0] for h in headers[1:]] == hits
 
 
 def test_m8_conversion(world, tmp_path):
