@@ -1,5 +1,62 @@
 # Weekly CI Summary
 
+## Week of 2026-12-15 – 2026-12-21
+
+**Scope:** 7 primary nightly runs (`17 3 * * *`) + 7 secondary nightly runs (`17 4 * * *`, all expected-skip) across 7 nights, all under the current three-job scope (`test-pixi-cuda-brev (openfold3-cuda12)`, `test-pixi-cuda-brev (openfold3-cuda13)`, `test-pixi-amd (openfold3-rocm7)`). No off-schedule `workflow_dispatch` runs this week.
+
+### Days with coverage < full in-scope job count
+
+1 of 7 days — 12-18; the other six (12-15, 12-16, 12-17, 12-19, 12-20, 12-21) were fully clean for the three tracked jobs.
+
+| Date | Primary (03:2x UTC cron) | Secondary (04:2x UTC cron) |
+|---|---|---|
+| 2026-12-15 | 3/3 | SKIP (expected) |
+| 2026-12-16 | 3/3 | SKIP (expected) |
+| 2026-12-17 | 3/3 | SKIP (expected) |
+| 2026-12-18 | 0/3 | SKIP (expected) |
+| 2026-12-19 | 3/3 | SKIP (expected) |
+| 2026-12-20 | 3/3 | SKIP (expected) |
+| 2026-12-21 | 3/3 | SKIP (expected) |
+
+### Count per failure/non-pass class
+
+| Class | Count | Where |
+|---|---|---|
+| `code` | 5 | 12-18 primary ([50216367734](https://github.com/aqlaboratory/openfold-3/actions/runs/50216367734)): all three tracked jobs (`cuda12`, `cuda13`, `rocm7`) plus the out-of-scope `rocm10` leg independently failed on the same external ColabFold MSA-server read-timeout (`requests.exceptions.ConnectionError` against `api.colabfold.com`) — 4 occurrences in one run. 12-19 primary ([50436893911](https://github.com/aqlaboratory/openfold-3/actions/runs/50436893911)): out-of-scope `rocm10` leg hit the same ColabFold read-timeout signature in isolation, 1 occurrence, while all three tracked jobs ran clean. |
+| `unclassified` | 2 | 12-16 primary ([49709043073](https://github.com/aqlaboratory/openfold-3/actions/runs/49709043073)) and 12-17 primary ([49966591310](https://github.com/aqlaboratory/openfold-3/actions/runs/49966591310)): out-of-scope `rocm10` leg `CANCELLED` both nights at its `timeout-minutes: 60` cap mid-suite with no diagnostic signature in the log (not `aws-capacity`, `gpu-unavailable`, `runner-offline`, or `msa-hang` — all pytest cases up to the hang point completed with a verdict). Two consecutive nights, then resolved (12-18 onward: no further cap hits). |
+
+**Most frequent class: `code` (5 of 7 non-passes this week), entirely from one clustered external ColabFold MSA-server outage that hit all four GPU legs simultaneously on 12-18 and recurred on the out-of-scope `rocm10` leg alone on 12-19 — confirmed external since the three tracked jobs recovered cleanly the very next night (12-19) with main unchanged, and `rocm10` itself recovered clean by 12-20.** The `unclassified` `rocm10`-timeout-cap signature (2 of 7) was a short two-night streak (12-16, 12-17) that did not recur for the rest of the week. No `aws-capacity`, `gpu-unavailable`, `runner-offline`, `msa-hang`, `parameter-cache`, or `build-push` occurrences this week.
+
+### Cleanup failures this week
+
+**0** — both `stop-brev-runner` cleanup jobs (`cuda12`, `cuda13`) succeeded clean every night this week, including on 12-18 when the sibling test jobs on both legs failed. No orphaned-Brev-instance risk flagged this week.
+
+### `test-pixi-amd (openfold3-rocm10)` (informational leg) pass/fail record this week
+
+**3 passed, 2 cancelled, 2 failed** (not in N/3; informational only) — PASSED 12-15, CANCELLED 12-16 (`unclassified`, 60-minute timeout cap), CANCELLED 12-17 (`unclassified`, same cap again), FAILED 12-18 (`code`, ColabFold outage, same incident as the three tracked jobs that night), FAILED 12-19 (`code`, ColabFold, isolated to this leg), PASSED 12-20, PASSED 12-21.
+
+### Consecutive non-pass streak per job (as of 2026-12-21)
+
+| Job | Current streak | Detail |
+|---|---|---|
+| `test-pixi-cuda-brev (openfold3-cuda12)` | **0 — currently passing** | Passed 12-15, 12-16, 12-17, failed 12-18 (`code`, ColabFold outage), then clean every night since — 3 consecutive clean nights (12-19 through 12-21). |
+| `test-pixi-cuda-brev (openfold3-cuda13)` | **0 — currently passing** | Same pattern as `cuda12`: clean 12-15 through 12-17, failed 12-18 (`code`, same ColabFold outage), then clean 12-19 through 12-21 — 3 consecutive clean nights. |
+| `test-pixi-amd (openfold3-rocm7)` | **0 — currently passing** | Same pattern again: clean 12-15 through 12-17, failed 12-18 (`code`, same ColabFold outage), then clean 12-19 through 12-21 — 3 consecutive clean nights. |
+
+**Headline: a quiet week overall — only one non-clean night (12-18) out of seven, and it was a single clustered external ColabFold MSA-server outage that hit all three tracked jobs plus the out-of-scope `rocm10` leg simultaneously, not a code regression (confirmed by the clean recovery the very next night on the same unchanged commit).** The week's other notable pattern was `rocm10` hitting its 60-minute timeout cap on two consecutive nights (12-16, 12-17) with no diagnostic signature in the log — flagged at the time for a human to check whether the AMD box's full `rocm10` suite now routinely runs long enough to graze the cap — but this did not recur for the remaining five nights of the week (12-18 through 12-21 all completed `rocm10` well inside the cap, whether passing or failing on the ColabFold signature). Both `stop-brev-runner` cleanup jobs stayed clean all seven nights, including on 12-18's failure night, so there is no cleanup/orphaned-instance concern to flag this week. **Flagged for a human, carried over:** confirm whether `api.colabfold.com` had a known outage/degradation window around 2026-12-18 03:38–04:06 UTC (and again briefly on 12-19 for the `rocm10` leg alone), and whether the 12-16/12-17 `rocm10` timeout-cap streak needs the job's `timeout-minutes` raised or is just normal variance that happened to graze the cap twice.
+
+### Data-source notes
+
+- Built from `daily-status.md` entries for 2026-12-15 through 2026-12-21, all previously scanned and classified; today's (12-21) entries were fetched live for this scan.
+- Direct read of the `RUN_NIGHTLY`/`NIGHTLY_CRON` repo variables via `gh api repos/.../actions/variables` remains blocked by this session's proxy allowlist ("Access to this GitHub Actions path is not permitted through this proxy") — the primary/secondary slot call for each night rests on observed job states (SKIPPED vs. executed), not on reading the vars directly; confirmed fresh again tonight, consistent with every prior night.
+
+### Brev vs. AWS retirement — already closed out
+
+No new action needed this week; unchanged from prior weeks' summaries (see 10-28 weekly summary for the original retirement decision).
+
+---
+
+
 ## Week of 2026-12-08 – 2026-12-14
 
 **Scope:** 7 primary nightly runs (`17 3 * * *`) + 7 secondary nightly runs (`17 4 * * *`, all expected-skip) across 7 nights, all under the current three-job scope (`test-pixi-cuda-brev (openfold3-cuda12)`, `test-pixi-cuda-brev (openfold3-cuda13)`, `test-pixi-amd (openfold3-rocm7)`). No off-schedule `workflow_dispatch` runs this week.
