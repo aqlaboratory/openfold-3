@@ -131,8 +131,6 @@ def test_dataset_config_fields_settable_alone(
         "target_structures_directory": tmp_path,
         "target_structure_file_format": "npz",
         "reference_molecule_directory": tmp_path,
-        "template_structure_array_directory": tmp_path,
-        "template_file_format": "npz",
     }
 
     def build(config: dict[str, Any]) -> BaseModel:
