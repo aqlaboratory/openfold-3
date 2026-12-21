@@ -18,5 +18,12 @@ the parsers are gone.
 
 ## Provenance
 
-Written by `regenerate_pairs.py` in this directory, which runs the parsers over
-the inputs. It can only run while those parsers exist.
+Written by `regenerate_pairs.py`, which stood in this directory and ran the
+parsers over the inputs. It was removed with those parsers in
+
+```
+1d098fb30fe9bc6019d852b1bb7d2fa642a5bcbb
+test: remove the parity fixture's regenerator with the parsers it runs
+```
+
+That commit's parent is the last one from which these files can be rebuilt.
