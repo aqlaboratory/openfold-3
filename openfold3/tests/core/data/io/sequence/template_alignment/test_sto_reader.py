@@ -14,6 +14,7 @@
 
 """Stockholm template alignment reader: format and contract cases."""
 
+import logging
 from pathlib import Path
 from unittest.mock import patch
 
@@ -359,3 +360,46 @@ def test_format_check_passes(tmp_path):
     source = _write_text(tmp_path / "defect.sto", _sto(rows))
     _sniff(source)
     assert _read(source)[1][2].defect == AlignmentErrorReason.BAD_ALPHABET
+
+
+_QUERY_STO = """# STOCKHOLM 1.0
+
+#=GS query        DE mol:protein length:14
+#=GS 1abc_A/1-14  DE mol:protein length:120
+
+query           MKLLVVDDAGQKFT
+1abc_A/1-14     MKLLVVDDAGQKFT
+#=GC RF         xxxxxxxxxxxxxx
+//
+"""
+
+# hmmsearch output: the hits alone
+_NO_QUERY_STO = """# STOCKHOLM 1.0
+
+#=GS 1abc_A/1-14  DE mol:protein length:120
+
+1abc_A/1-14     MKLLVVDDAGQKFT
+#=GC RF         xxxxxxxxxxxxxx
+//
+"""
+
+
+@pytest.mark.parametrize(
+    "name, text, warned",
+    [
+        pytest.param("q.sto", _QUERY_STO, False, id="sto_query_row"),
+        pytest.param("h.sto", _NO_QUERY_STO, True, id="sto_no_query_row"),
+        pytest.param(
+            "h.a3m", ">1abc_A/1-14\nMKLLVVDDAGQKFT\n", True, id="a3m_no_query_row"
+        ),
+        pytest.param("e.sto", "", False, id="empty"),
+    ],
+)
+def test_format_check_warns_without_a_query_row(tmp_path, caplog, name, text, warned):
+    """Without a query row, nothing checks the match columns against the query, so
+    the user is told; the file is still used."""
+    with caplog.at_level(logging.WARNING):
+        _sniff(_write_text(tmp_path / name, text))
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("has no query row" in m for m in messages) is warned
