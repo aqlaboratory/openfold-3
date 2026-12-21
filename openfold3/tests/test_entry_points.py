@@ -964,6 +964,30 @@ class TestInferenceCommandLineSettings:
         # Without an explicit data_seed, it follows the first model seed
         assert expt_config.data_module_args.data_seed == expected_seeds[0]
 
+    @pytest.mark.parametrize(
+        ("yaml_value", "log_level", "expected"),
+        [
+            pytest.param(None, None, None, id="yaml_unset+cli_omitted->unset"),
+            pytest.param(None, "DEBUG", "debug", id="yaml_unset+cli_debug->debug"),
+            pytest.param("warning", None, "warning", id="yaml_warning->warning"),
+            pytest.param(
+                "warning", "debug", "debug", id="yaml_warning+cli_debug->debug"
+            ),
+        ],
+    )
+    def test_log_level_resolution(
+        self, yaml_value, log_level, expected, resolve_predict_config
+    ):
+        """``--log-level`` (when given) overrides the yaml's log level."""
+        runner_args = None
+        if yaml_value is not None:
+            runner_args = {"logging_config": {"log_level": yaml_value}}
+        args = [] if log_level is None else ["--log-level", log_level]
+
+        expt_config = resolve_predict_config(runner_args, args)
+
+        assert expt_config.logging_config.log_level == expected
+
     def test_num_model_seeds_keeps_explicit_data_seed(self, resolve_predict_config):
         expt_config = resolve_predict_config(
             {"data_module_args": {"data_seed": 42}}, ["--num_model_seeds", "3"]

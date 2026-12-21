@@ -22,6 +22,12 @@ experiment_settings:
   use_templates: true
   skip_existing: false
 
+# InferenceLoggingConfig: https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/entry_points/validator.py
+# Log level of an inference run (the --log-level option of `run_openfold predict`
+# overrides it). null keeps the default, info.
+logging_config:
+  log_level: null  # debug | info | warning | error
+
 # PLTrainerArgs: https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/entry_points/validator.py#L121
 # Configuration settings for pytorch lightning
 pl_trainer_args:  

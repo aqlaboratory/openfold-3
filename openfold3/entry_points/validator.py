@@ -100,13 +100,27 @@ class WandbConfig(BaseModel):
     offline: bool = False
 
 
+LogLevel = Literal["debug", "info", "warning", "error"]
+
+
 class LoggingConfig(BaseModel):
     """Settings for training logging."""
 
     log_lr: bool = True
     log_grads: bool = False
-    log_level: Literal["debug", "info", "warning", "error"] | None = None
+    # Level of the root logger; when set, the log is also written to
+    # <log_dir>/console_logs.log
+    log_level: LogLevel | None = None
     wandb_config: WandbConfig | None = None
+
+
+class InferenceLoggingConfig(BaseModel):
+    """Settings for inference logging."""
+
+    model_config = PydanticConfigDict(extra="forbid")
+    # Level of the root logger; None keeps the level already set (`run_openfold
+    # predict` sets info, or the level of its --log-level option)
+    log_level: LogLevel | None = None
 
 
 class DataModuleArgs(BaseModel):
@@ -533,6 +547,7 @@ class InferenceExperimentConfig(ExperimentConfig):
     cache_path: Path | None = None
 
     experiment_settings: InferenceExperimentSettings = InferenceExperimentSettings()
+    logging_config: InferenceLoggingConfig = InferenceLoggingConfig()
     model_update: InferenceModelUpdate = InferenceModelUpdate()
     data_module_args: DataModuleArgs = DataModuleArgs()
     dataset_config_kwargs: InferenceDatasetConfigKwargs = InferenceDatasetConfigKwargs()

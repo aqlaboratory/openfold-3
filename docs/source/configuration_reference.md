@@ -41,6 +41,12 @@ experiment_settings:
   use_msa_server: true
 ```
 
+#### Logging (`logging_config`)
+
+**Pydantic Model**: `InferenceLoggingConfig` (`LoggingConfig` in training, which also holds `log_lr`, `log_grads` and `wandb_config`)
+
+- `log_level` *(str | None)*: Level of the log - `debug`, `info`, `warning` or `error`. The `--log-level` option of `run_openfold predict` overrides it. At `debug`, template hits that cannot be mapped to their structure and template structures that cannot be used are logged one by one. In training, the log is also written to `<log_dir>/console_logs.log` when it is set (default: `null`, which keeps `info` for `run_openfold predict` and `warning` in training)
+
 ---
 
 ### 3.2. PyTorch Lightning Trainer Args (`pl_trainer_args`)

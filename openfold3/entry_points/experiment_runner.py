@@ -60,7 +60,7 @@ from openfold3.core.utils.checkpoint_loading_utils import (
     load_checkpoint,
 )
 from openfold3.core.utils.precision_utils import OF3DeepSpeedPrecision
-from openfold3.core.utils.script_utils import set_ulimits
+from openfold3.core.utils.script_utils import configure_logging, set_ulimits
 from openfold3.entry_points.validator import (
     ClusterEnvironmentOption,
     ExperimentConfig,
@@ -474,8 +474,8 @@ class TrainingExperimentRunner(ExperimentRunner):
         This includes configuring logging, setting the random seed,
         and initializing WandB if enabled.
         """
-        super().setup()
         self._setup_logger()
+        super().setup()
         if self.use_wandb:
             self._wandb_setup()
 
@@ -657,15 +657,15 @@ class TrainingExperimentRunner(ExperimentRunner):
     def _setup_logger(self) -> None:
         """Configure the logging settings.
 
-        Sets the log level and log file path based on runner arguments.
+        With ``logging_config.log_level`` set, sets the root logger's level and also
+        writes the log to ``<log_dir>/console_logs.log``. Records are shown on stderr
+        either way.
         """
         log_level = self.logging_config.log_level
-        if log_level is None:
-            return
-
-        log_level = log_level.upper()
-        log_filepath = self.log_dir / "console_logs.log"
-        logging.basicConfig(filename=log_filepath, level=log_level, filemode="w")
+        configure_logging(
+            log_level,
+            log_file=self.log_dir / "console_logs.log" if log_level else None,
+        )
 
     @cached_property
     def loggers(self):
@@ -833,6 +833,8 @@ class InferenceExperimentRunner(ExperimentRunner):
 
     def setup(self) -> None:
         """Set up environment and load checkpoints."""
+        # Records are shown on stderr; ``logging_config.log_level`` sets the level
+        configure_logging(self.experiment_config.logging_config.log_level)
         super().setup()
         self._log_experiment_config()
         self._log_model_config()

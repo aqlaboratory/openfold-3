@@ -108,6 +108,7 @@ from openfold3.core.data.resources.ccd_one_letter import (
     letter_table_sha1,
 )
 from openfold3.core.data.tools.kalign import run_kalign
+from openfold3.core.utils.script_utils import configure_logging
 
 if TYPE_CHECKING:
     from openfold3.projects.of3_all_atom.config.dataset_config_components import (
@@ -1035,8 +1036,12 @@ def prepare_inference_template_inputs(
         if tps.n_processes == 1 or len(run_jobs) <= 1:
             results = [worker(job) for job in run_jobs]
         else:
+            # Workers started by a forkserver do not inherit the logging setup
             executor = ProcessPoolExecutor(
-                tps.n_processes, mp_context=mp.get_context("forkserver")
+                tps.n_processes,
+                mp_context=mp.get_context("forkserver"),
+                initializer=configure_logging,
+                initargs=(logging.getLogger().getEffectiveLevel(),),
             )
             try:
                 results = list(executor.map(worker, run_jobs, chunksize=tps.chunksize))

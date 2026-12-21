@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import platform
 import random
@@ -62,6 +63,24 @@ def _restore_environ():
     """
     with patch.dict(os.environ):
         yield
+
+
+@pytest.fixture(autouse=True, scope="function")
+def _restore_root_logger():
+    """Undo changes a test makes to the root logger's level and handlers.
+
+    The runners and ``run_openfold predict`` set the root logger's level from the
+    config (``configure_logging``); without this, the level of one test's config
+    would hold for every later test on the same worker.
+    """
+    root = logging.getLogger()
+    level, handlers = root.level, list(root.handlers)
+    yield
+    for handler in root.handlers:
+        if handler not in handlers:
+            root.removeHandler(handler)
+            handler.close()
+    root.setLevel(level)
 
 
 # ---------------------------------------------------------------------------

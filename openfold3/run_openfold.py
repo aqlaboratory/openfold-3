@@ -28,6 +28,7 @@ from typing import Any
 import click
 
 from openfold3.core.config import config_utils
+from openfold3.core.utils.script_utils import configure_logging
 from openfold3.entry_points.import_utils import _configure_torch_backend
 from openfold3.entry_points.parameters import DEFAULT_CACHE_PATH
 
@@ -231,6 +232,16 @@ def train(
     default=None,
     help=_USE_TF32_HELP + " The default for prediction is 'high'.",
 )
+@click.option(
+    "--log-level",
+    "--log_level",
+    type=click.Choice(["debug", "info", "warning", "error"], case_sensitive=False),
+    default=None,
+    help=(
+        "Log level. If unset, the value of logging_config.log_level from the runner"
+        " yaml is used, or 'info' without one."
+    ),
+)
 def predict(
     query_json: Path,
     inference_ckpt_path: Path | None = None,
@@ -243,6 +254,7 @@ def predict(
     output_dir: Path | None = None,
     cluster_environment: str | None = None,
     use_tf32: bool | None = None,
+    log_level: str | None = None,
 ):
     """Perform inference on a set of queries defined in the query_json."""
     _configure_torch_backend()
@@ -257,7 +269,8 @@ def predict(
         InferenceQuerySet,
     )
 
-    logging.basicConfig(level=logging.INFO)
+    # The runner sets logging_config.log_level, if any, once the config is read
+    configure_logging(logging.INFO)
 
     default_yml = (
         Path(os.environ.get("OPENFOLD_CACHE") or DEFAULT_CACHE_PATH) / "runner.yml"
@@ -300,6 +313,11 @@ def predict(
         runner_args,
         "experiment_settings.fp32_matmul_precision",
         _fp32_matmul_precision(use_tf32),
+    )
+    _override(
+        runner_args,
+        "logging_config.log_level",
+        log_level.lower() if log_level is not None else None,
     )
 
     expt_config = InferenceExperimentConfig.model_validate(runner_args)

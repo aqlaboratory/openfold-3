@@ -15,9 +15,47 @@
 import logging
 import platform
 import resource
+from pathlib import Path
 
-logging.basicConfig()
 logger = logging.getLogger(__name__)
+
+#: Format of the handlers ``configure_logging`` adds; that of ``logging.basicConfig``
+LOG_FORMAT = logging.BASIC_FORMAT
+
+
+def configure_logging(
+    level: int | str | None = None, log_file: Path | None = None
+) -> None:
+    """Sets the root logger's level and makes sure its records are shown.
+
+    Adds a stderr handler if the root logger has none, and a handler writing to
+    ``log_file`` (truncated) if given and not already added. Unlike
+    ``logging.basicConfig``, which does nothing once the root logger has a handler,
+    a given level is always set, so a log level from the config takes effect
+    whatever was configured before. The handlers have no level of their own: the
+    root logger's level decides.
+
+    Args:
+        level: A ``logging`` level, or its name in any case (e.g. ``"debug"``); None
+            keeps the root logger's level.
+        log_file: A file to write the log to as well.
+    """
+    root = logging.getLogger()
+    if level is not None:
+        root.setLevel(level.upper() if isinstance(level, str) else level)
+    if not root.handlers:
+        stream_handler = logging.StreamHandler()
+        stream_handler.setFormatter(logging.Formatter(LOG_FORMAT))
+        root.addHandler(stream_handler)
+    if log_file is not None:
+        log_file = Path(log_file).resolve()
+        if not any(
+            isinstance(h, logging.FileHandler) and Path(h.baseFilename) == log_file
+            for h in root.handlers
+        ):
+            file_handler = logging.FileHandler(log_file, mode="w")
+            file_handler.setFormatter(logging.Formatter(LOG_FORMAT))
+            root.addHandler(file_handler)
 
 
 def set_ulimits():
