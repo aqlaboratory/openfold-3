@@ -70,6 +70,8 @@ def _mapping(row) -> dict[str, np.ndarray]:
     """``<pdb_id>_<chain>`` -> 1-based (query, template) pairs of one hit row."""
     hit = parse_hit_description(row.name, row.description)
     assert hit is not None, f"hit description does not parse: {row.name!r}"
+    # The fixtures' rows all carry the seqres length the stand-in sequence needs
+    assert hit.full_length is not None, f"no length: token: {row.name!r}"
     structure_sequence = _structure_sequence(
         row.aligned, hit.start, hit.end, hit.full_length
     )

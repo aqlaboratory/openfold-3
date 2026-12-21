@@ -41,7 +41,9 @@ def test_detect_query_row(name, description, expected):
     "name, description, expected",
     [
         ("1jtm_A/160-178", "[subseq from] mol:protein length:178  LYSOZYME", True),
-        ("1abc_A/1-10", "mol:protein", False),
+        # The length: token is optional
+        ("1abc_A/1-10", "mol:protein", True),
+        ("1abc_A/1-10", "", True),
         ("1abc_A", "length:10", False),
         ("1ABC_A/1-10", "length:10", False),
     ],

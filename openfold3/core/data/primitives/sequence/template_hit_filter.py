@@ -76,7 +76,7 @@ class RejectReason(StrEnum):
 
     # Stage CHEAP: the row's own bytes and the query
     MALFORMED_ROW = "malformed_row"  # the reader flagged the row (HitRow.defect)
-    BAD_DESCRIPTION = "bad_description"  # name or length: token does not parse
+    BAD_DESCRIPTION = "bad_description"  # name does not parse
     NON_PROTEIN = "non_protein"  # mol: tag other than protein
     LENGTH_MISMATCH = "length_mismatch"  # residue count != end - start + 1
     TOO_SHORT = "too_short"  # F3
@@ -149,33 +149,30 @@ _MOL_TOKEN = re.compile(r"(?:^|\s)mol:(?P<mol>\S+)")
 @dataclasses.dataclass(frozen=True, slots=True)
 class HitDescription:
     """A hit row's name and description: the chain, its 1-based inclusive seqres
-    span ``start..end``, the seqres length (``length:``) and the ``mol:`` tag (True
-    for protein, None without one)."""
+    span ``start..end``, the seqres length (``length:``, None without one) and the
+    ``mol:`` tag (True for protein, None without one)."""
 
     pdb_id: str
     auth_chain_id: str
     start: int
     end: int
-    full_length: int
+    full_length: int | None
     is_protein: bool | None
 
 
 def parse_hit_description(name: str, description: str) -> HitDescription | None:
-    """The fields of a hit row; None if the name or the ``length:`` token does not
-    parse."""
+    """The fields of a hit row; None if the name does not parse."""
     name_match = HIT_NAME.fullmatch(name)
     if name_match is None:
         return None
     length_match = LENGTH_TOKEN.search(description)
-    if length_match is None:
-        return None
     mol_match = _MOL_TOKEN.search(description)
     return HitDescription(
         pdb_id=name_match["pdb_id"],
         auth_chain_id=name_match["chain_id"],
         start=int(name_match["start"]),
         end=int(name_match["end"]),
-        full_length=int(length_match["n"]),
+        full_length=None if length_match is None else int(length_match["n"]),
         is_protein=None if mol_match is None else mol_match["mol"] == "protein",
     )
 
@@ -212,8 +209,9 @@ def query_to_hit_mapping(
     Uppercase letters pair a query column with the next hit residue (``start..end``
     of the seqres sequence). The hit index is shifted by ``start - 1`` when the
     structure sequence has the hit's residues there or the seqres and structure
-    lengths agree; otherwise the hit is realigned to the structure with Kalign and
-    query residues whose hit residue is unpaired are dropped.
+    lengths agree (without a seqres length, only the former); otherwise the hit is
+    realigned to the structure with Kalign and query residues whose hit residue is
+    unpaired are dropped.
 
     Raises:
         TemplateMappingError: if the realignment fails.
@@ -221,8 +219,8 @@ def query_to_hit_mapping(
     query_index, hit_index = _walk(aligned)
     offset = hit.start - 1
     hit_residues = aligned.upper().replace(b"-", b"")
-    if hit_residues != structure_sequence[offset : hit.end] and hit.full_length != len(
-        structure_sequence
+    if hit_residues != structure_sequence[offset : hit.end] and (
+        hit.full_length is None or hit.full_length != len(structure_sequence)
     ):
         pairs = realign_hit_to_structure(hit_residues, structure_sequence)
         hit_to_structure = np.full(len(hit_residues), -1, dtype=np.int64)

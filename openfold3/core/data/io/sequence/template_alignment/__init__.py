@@ -91,9 +91,9 @@ _SNIFF_ROWS = 32
 
 _FORMAT_MESSAGE = (
     "{path}: template alignments must be hmmsearch/hmmalign output against "
-    "pdb_seqres: hit names 'pdbid_chain/start-end', descriptions containing "
-    "'length:N' (e.g. 'mol:protein length:178'), and for .sto a '#=GC RF' line with "
-    "'#=GS ... DE' lines in row order. See docs/source/template_how_to.md. ({reason})"
+    "pdb_seqres: hit names 'pdbid_chain/start-end' (author chain ID, 1-based span in "
+    "the chain's sequence), and for .sto a '#=GC RF' line with '#=GS ... DE' lines "
+    "in row order. See docs/source/template_how_to.md. ({reason})"
 )
 
 
