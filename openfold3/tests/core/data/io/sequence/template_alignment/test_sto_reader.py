@@ -319,8 +319,18 @@ def test_format_check_rejects_legacy_files(tmp_path):
     with pytest.raises(ValueError, match="hmmsearch/hmmalign output") as e:
         _sniff(_write_text(tmp_path / "legacy.sto", LEGACY_STO))
     assert "template_how_to.md" in str(e.value)
-    with pytest.raises(ValueError, match="length:N"):
-        _sniff(_write_text(tmp_path / "legacy.a3m", LEGACY_A3M))
+
+
+def test_format_check_accepts_hits_without_length(tmp_path):
+    """Hit rows need no 'length:N': the earlier a3m_realign.a3m is read as it is."""
+    source = _write_text(tmp_path / "legacy.a3m", LEGACY_A3M)
+    _sniff(source)
+    with open_alignment_reader(source, settings=INFERENCE) as reader:
+        rows = reader.read(10)
+    assert [(r.name, r.description, r.defect) for r in rows] == [
+        ("2jsf_A/4-73", "", None),
+        ("4ut6_A/291-361", "", None),
+    ]
 
 
 def test_format_check_rejects_an_out_of_order_row(tmp_path):

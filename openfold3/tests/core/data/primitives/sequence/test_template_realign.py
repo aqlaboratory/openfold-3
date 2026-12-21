@@ -162,6 +162,9 @@ def test_realign_aligns_a_nucleotide_like_hit_as_protein():
         pytest.param("MKSVLEEGRWTA", 12, 0, id="letters_differ_same_length"),
         pytest.param(STRUCTURE_SHORTER, 12, 1, id="letters_differ_structure_shorter"),
         pytest.param(STRUCTURE_LONGER, 12, 1, id="letters_differ_structure_longer"),
+        # Without a seqres length, only the residues at the span are trusted
+        pytest.param(HIT + "QQ", None, 0, id="no_length_slice_equals_hit"),
+        pytest.param("MKSVLEEGRWTA", None, 1, id="no_length_letters_differ"),
     ],
 )
 def test_realignment_trigger(kalign_calls, structure, full_length, n_calls):

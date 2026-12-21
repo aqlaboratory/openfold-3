@@ -206,7 +206,18 @@ def mapped():
             id="valid",
         ),
         pytest.param("1ABC_A/5-63", "mol:protein length:65", None, id="uppercase_id"),
-        pytest.param("1abc_A/5-63", "mol:protein", None, id="no_length"),
+        pytest.param(
+            "1abc_A/5-63",
+            "mol:protein",
+            HitDescription("1abc", "A", 5, 63, None, True),
+            id="no_length",
+        ),
+        pytest.param(
+            "1abc_A/5-63",
+            "",
+            HitDescription("1abc", "A", 5, 63, None, None),
+            id="no_description",
+        ),
     ],
 )
 def test_parse_hit_description(name, description, expected):
@@ -218,7 +229,9 @@ def test_parse_hit_description(name, description, expected):
     [
         pytest.param("length:20", "kept", id="untagged"),
         pytest.param("mol:na length:20", "non_protein", id="nucleic_acid"),
-        pytest.param("mol:protein", "bad_description", id="no_length"),
+        # The seqres length is optional: a row without one is kept
+        pytest.param("mol:protein", "kept", id="no_length"),
+        pytest.param("", "kept", id="no_description"),
     ],
 )
 def test_description_checks(description, expected):

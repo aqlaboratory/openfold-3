@@ -248,9 +248,9 @@ def make_query_row(name: str, row: bytes, n_match_columns: int) -> QueryRow:
     return QueryRow(name, sequence, n_match_columns)
 
 
-# Hit-row grammar: name "<pdb_id>_<chain_id>/<start>-<end>" (e.g. "7bv1_A/2-951"),
-# and a "length:<N>" token in the description. The template hit filter parses the
-# groups.
+# Hit-row grammar: name "<pdb_id>_<chain_id>/<start>-<end>" (e.g. "7bv1_A/2-951").
+# The description may hold a "length:<N>" token, the seqres length, as hmmsearch
+# copies it from pdb_seqres. The template hit filter parses the groups.
 _RANGE_SUFFIX = re.compile(r"/[0-9]+-[0-9]+\Z")
 HIT_NAME = re.compile(
     r"(?P<pdb_id>[0-9a-z]{4,})_(?P<chain_id>[0-9A-Za-z]+)"
@@ -262,13 +262,10 @@ LENGTH_TOKEN = re.compile(r"(?:^|\s)length:(?P<n>[0-9]+)(?=\s|$)")
 def hit_grammar_matches(name: str, description: str) -> bool:
     """Whether a row name and description have the template hit form.
 
-    The name must be ``<pdb_id>_<chain_id>/<start>-<end>`` and the description must
-    contain a ``length:<N>`` token.
+    The name must be ``<pdb_id>_<chain_id>/<start>-<end>``; the description is free
+    (a ``length:<N>`` token in it is optional).
     """
-    return (
-        HIT_NAME.fullmatch(name) is not None
-        and LENGTH_TOKEN.search(description) is not None
-    )
+    return HIT_NAME.fullmatch(name) is not None
 
 
 def detect_query_row(name: str, header: str) -> bool:
