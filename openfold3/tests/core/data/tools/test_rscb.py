@@ -58,6 +58,26 @@ class TestFetchLabelToAuthorChainIds:
         assert "1rnb" in result
         assert "4pqx" in result
 
+    @pytest.mark.vcr
+    @pytest.mark.xfail(
+        reason="the per-entity asym_ids and auth_asym_ids are each sorted on their "
+        "own, so pairing them by position is wrong for an entity whose two orders "
+        "differ; the pairs have to come from the per-chain records or the mmCIF",
+        strict=True,
+    )
+    def test_multi_chain_entity_label_to_author(self):
+        """7VDO: one entity of four chains whose label and author orders differ.
+
+        RCSB returns ``asym_ids`` ["A", "B", "C", "D"] and ``auth_asym_ids``
+        ["A", "B", "C", "D"] for the entity, so pairing by position gives the
+        identity. The entry's per-chain records give A->D, B->A, C->B, D->C, so
+        every one of the four chains is wrong, and a template hit on author chain B
+        is taken from label chain B, which is author chain A.
+        """
+        result = fetch_label_to_author_chain_ids({"7vdo"})
+
+        assert result["7vdo"] == {"A": "D", "B": "A", "C": "B", "D": "C"}
+
     def test_empty_set(self):
         """Empty input returns empty dict without API call."""
         assert fetch_label_to_author_chain_ids(set()) == {}
