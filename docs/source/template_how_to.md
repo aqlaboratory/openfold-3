@@ -209,7 +209,7 @@ template_preprocessor_settings:
 
 #### Explicit Mode
 
-With `template_cif_chain_ids`, you name the chain of every file, by its **label** chain ID (`label_asym_id`). The named chains are used as templates in the given order, with no score threshold and no ranking; Kalign only pairs their residues with the query residues. At most 4 files can be given this way.
+With `template_cif_chain_ids`, you name the chain of every file, by its **label** chain ID (`label_asym_id`). The named chains are used as templates in the given order, with no score threshold and no ranking; Kalign only pairs their residues with the query residues. As in automatic mode, the first `n_templates` (4) of them are used, so raise `n_templates` to give more than four.
 
 ```json
 "template_cif_paths": ["templates/1dgc.cif", "templates/1ysa.cif"],
@@ -219,7 +219,6 @@ With `template_cif_chain_ids`, you name the chain of every file, by its **label*
 The two modes cannot be mixed in one chain: a chain ID list must name a chain for every file (no `null` entries). These inputs are rejected with a `ValueError`:
 - `template_cif_chain_ids` with `null` entries, or without `template_cif_paths`;
 - a different number of chain IDs and files;
-- more than 4 files with chain IDs;
 - a named chain that is not a protein chain of its file, or that has no residue aligning to the query (checked when the inputs are prepared, naming the file).
 
 #### Important Notes

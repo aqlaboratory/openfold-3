@@ -36,9 +36,6 @@ from openfold3.core.data.resources.residues import (
     MoleculeType,
 )
 
-#: Template CIF files a chain can give with named chains, at most
-MAX_NAMED_TEMPLATE_CIFS = 4
-
 
 # Definition for Bonds
 class Atom(NamedTuple):
@@ -224,12 +221,6 @@ class Chain(BaseModel):
                     f"Chain {self.chain_ids}: 'template_cif_chain_ids' must name a "
                     "chain for every template CIF file (or be left out to pick the "
                     "chains automatically); null entries are not allowed"
-                )
-            if len(self.template_cif_paths) > MAX_NAMED_TEMPLATE_CIFS:
-                raise ValueError(
-                    f"Chain {self.chain_ids}: at most {MAX_NAMED_TEMPLATE_CIFS} "
-                    "template CIF files can be given with 'template_cif_chain_ids', "
-                    f"got {len(self.template_cif_paths)}"
                 )
 
         return self
