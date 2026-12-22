@@ -904,6 +904,23 @@ class TestInferenceCommandLineSettings:
 
         assert getattr(expt_config.experiment_settings, setting) is case.expected
 
+    @pytest.mark.parametrize("use_templates", [True, False])
+    def test_use_templates_reaches_the_data_module_and_dataset(
+        self, use_templates, resolve_predict_config, minimal_query_json
+    ):
+        """The data module (which prepares template inputs) and the dataset (which
+        featurizes them) both follow the CLI flag."""
+        expt_config = resolve_predict_config(
+            args=["--use_templates", str(use_templates)]
+        )
+        runner = InferenceExperimentRunner(expt_config)
+        runner.inference_query_set = InferenceQuerySet.from_json(minimal_query_json)
+
+        data_module = runner.lightning_data_module
+
+        assert data_module.use_templates is use_templates
+        assert data_module.inference_config.use_templates is use_templates
+
     # The CLI arg wins when provided; otherwise the yaml value; otherwise the
     # predict default ("high").
     @pytest.mark.parametrize(
