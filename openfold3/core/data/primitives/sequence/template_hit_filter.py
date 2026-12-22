@@ -204,6 +204,15 @@ def _walk(aligned: bytes) -> tuple[np.ndarray, np.ndarray]:
     return query_index[upper], hit_index[upper]
 
 
+def _needs_realignment(
+    hit_residues: bytes, hit: HitDescription, structure_sequence: bytes
+) -> bool:
+    """Whether the hit's seqres span does not locate its residues in the structure."""
+    return hit_residues != structure_sequence[
+        hit.start - 1 : hit.end
+    ] and hit.full_length != len(structure_sequence)
+
+
 def query_to_hit_mapping(
     aligned: bytes, hit: HitDescription, structure_sequence: bytes
 ) -> np.ndarray:
@@ -221,9 +230,7 @@ def query_to_hit_mapping(
     query_index, hit_index = _walk(aligned)
     offset = hit.start - 1
     hit_residues = aligned.upper().replace(b"-", b"")
-    if hit_residues != structure_sequence[offset : hit.end] and hit.full_length != len(
-        structure_sequence
-    ):
+    if _needs_realignment(hit_residues, hit, structure_sequence):
         pairs = realign_hit_to_structure(hit_residues, structure_sequence)
         hit_to_structure = np.full(len(hit_residues), -1, dtype=np.int64)
         hit_to_structure[pairs[:, 0]] = pairs[:, 1]
@@ -278,7 +285,8 @@ class RepScanState:
     Position ``i`` of ``rows`` and ``evals`` is hit row ``i + 1``. A row is dropped
     (None) once it is rejected or fully evaluated; its eval is None (not evaluated),
     the evaluation so far, or the reject reason. ``nbytes`` estimates the memory
-    held. Valid against one metadata index only.
+    held; ``n_realigned`` counts the rows realigned to their structure. Valid against
+    one metadata index only.
     """
 
     source: AlignmentSource
@@ -291,6 +299,7 @@ class RepScanState:
     rows: list[HitRow | None]
     evals: list[RowEvaluation | RejectReason | None]
     nbytes: int
+    n_realigned: int = 0
 
 
 def new_rep_scan_state(
@@ -514,6 +523,9 @@ class TemplateHitFilter:
                 err,
             )
             return RejectReason.MAPPING_ERROR
+        hit_residues = row.aligned.upper().replace(b"-", b"")
+        if _needs_realignment(hit_residues, e.hit, md.sequence_bytes):
+            state.n_realigned += 1
         n_resolved = int(md.resolved[pairs[:, 1]].sum())
         # An empty map has no resolved residue
         if n_resolved == 0 or n_resolved / len(pairs) < settings.min_resolved_fraction:

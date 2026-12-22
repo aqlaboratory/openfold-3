@@ -17,6 +17,7 @@
 
 import io
 import logging
+import re
 from datetime import date
 from pathlib import Path
 from unittest.mock import patch
@@ -822,3 +823,169 @@ def test_cif_direct_templates_come_from_the_given_file(
     moved = np.isclose(difference, SHIFT, atol=1e-3)
     assert moved.any(), "the deposited file's coordinates were used"
     assert np.all(moved | np.isclose(difference, 0.0, atol=1e-3))
+
+
+# ---------------------------------------------------------------------------
+# Selection reports
+# ---------------------------------------------------------------------------
+
+
+def _reports(caplog) -> list[tuple[int, str]]:
+    """Level and text of every logged selection report."""
+    return [
+        (r.levelno, r.getMessage())
+        for r in caplog.records
+        if r.name == ti.logger.name and "  Source: " in r.getMessage()
+    ]
+
+
+def _prepare_report(query_set, tps, caplog, template=TEMPLATE) -> tuple[int, str]:
+    with caplog.at_level(logging.INFO, logger=ti.logger.name):
+        prepare_inference_template_inputs(query_set, template, tps)
+    (report,) = _reports(caplog)
+    return report
+
+
+def test_report_warns_when_every_hit_is_dropped(world, tmp_path, caplog):
+    alignment = _alignment(world, tmp_path, ("3ghi",))
+    gaps = "-" * (len(TRAINING_QUERY) - 3)
+    with alignment.open("a") as f:
+        f.write(f">1abc_A/1-3 mol:protein length:30\n{TRAINING_QUERY[:3]}{gaps}\n" * 2)
+    tps = _tps(tmp_path, structure_directory=world.mmcif_directory)
+
+    level, text = _prepare_report(_query_set(alignment), tps, caplog)
+
+    assert level == logging.WARNING
+    assert text.splitlines() == [
+        "No templates for chains A, B of query q: none of the 3 hits could be used.",
+        f"  Alignment: {alignment}",
+        "  Source: file given in the query; hits aligned as in the file",
+        "  Dropped: 2 too short (too_short), 1 released after 2021-09-30",
+    ]
+
+
+def test_report_of_selected_templates_is_info(world, tmp_path, caplog):
+    tps = _tps(tmp_path, structure_directory=world.mmcif_directory)
+    query_set = _query_set(_alignment(world, tmp_path))
+
+    level, text = _prepare_report(query_set, tps, caplog)
+
+    assert level == logging.INFO
+    assert text.startswith(
+        "Templates for chains A, B of query q: 4 selected from the first 5 of 5 hits."
+    )
+    assert text.endswith("  Dropped: 1 released after 2021-09-30")
+
+
+def test_report_counts_hit_table_rows_that_cannot_be_built(world, tmp_path, caplog):
+    """Hits of a hit table are dropped before they become alignment rows."""
+    m8 = _m8(tmp_path / "hits.m8", ["9zzz_A", "3ghi_A", "1abc_Z", "nochain"])
+    query_set = _query_set(m8)
+    tps = _tps(tmp_path, structure_directory=world.mmcif_directory)
+
+    level, text = _prepare_report(query_set, tps, caplog)
+
+    assert level == logging.WARNING
+    assert "none of the 4 hits could be used" in text
+    assert (
+        "  Source: file given in the query; hits aligned to the query by OpenFold3 "
+        "with Kalign\n"
+    ) in text
+    assert "2 structure not found or unusable (no_metadata)" in text
+    assert "1 released after 2021-09-30" in text
+    assert "(bad_description)" in text
+
+
+def test_report_names_a_colabfold_search(world, tmp_path, caplog):
+    query_set = _query_set(_m8(tmp_path / "hits.m8", ["1abc_A", "1abc_A"]))
+    query_set.queries["q"].chains[0]._template_alignment_from_colabfold = True
+    tps = _tps(tmp_path, structure_directory=world.mmcif_directory)
+
+    level, text = _prepare_report(query_set, tps, caplog)
+
+    assert level == logging.INFO
+    assert "  Source: ColabFold search in this run; " in text
+    assert "1 same as an earlier hit" in text
+
+
+@pytest.mark.parametrize("arrays", [True, False], ids=["arrays", "no_arrays"])
+def test_report_without_anything_to_resolve(world, tmp_path, caplog, arrays):
+    """Runs that resolve no structure are reported too, and a hit without a usable
+    structure that is also too recent counts as too recent."""
+    tps = _tps(
+        tmp_path,
+        metadata_path=world.metadata_path,
+        structure_array_directory=world.structure_array_directory if arrays else None,
+    )
+    query_set = _query_set(_alignment(world, tmp_path))
+
+    level, text = _prepare_report(query_set, tps, caplog)
+
+    assert level == (logging.INFO if arrays else logging.WARNING)
+    n = 1 if arrays else 4
+    assert f"{n} structure file unavailable (no_structure)" in text
+    assert "1 released after 2021-09-30" in text
+
+
+def test_report_counts_hits_realigned_to_their_structure(world, tmp_path, caplog):
+    alignment = _alignment(world, tmp_path, ("1abc", "2def"))
+    # A wrong span and full length: the residues are not where the row says
+    text = alignment.read_text()
+    row = re.search(r">1abc_A/1-(\d+) mol:protein length:(\d+)", text)
+    end = int(row[1]) + 1
+    alignment.write_text(
+        text.replace(row[0], f">1abc_A/2-{end} mol:protein length:{end + 50}")
+    )
+    tps = _tps(tmp_path, structure_directory=world.mmcif_directory)
+
+    _, text = _prepare_report(_query_set(alignment), tps, caplog)
+
+    assert "; 1 hit realigned to its structure with Kalign\n" in text + "\n"
+
+
+def test_report_names_the_spent_structure_limit(world, tmp_path, caplog):
+    tps = _tps(
+        tmp_path, structure_directory=world.mmcif_directory, max_prepare_resolves=1
+    )
+    alignment = _alignment(world, tmp_path, ("3ghi", "1abc", "2def"))
+
+    level, text = _prepare_report(_query_set(alignment), tps, caplog)
+
+    assert level == logging.WARNING
+    assert "2 structure not found or unusable (no_metadata)" in text
+    assert "max_prepare_resolves (1)" in text
+
+
+def test_report_of_a_timeout_does_not_claim_a_finished_search(world, tmp_path, caplog):
+    def timed_out(timeout, func, args=(), kwargs=None):
+        func(*args)
+        raise ti.FunctionTimedOut("", timeout, func, args, kwargs)
+
+    tps = _tps(tmp_path, structure_directory=world.mmcif_directory)
+    query_set = _query_set(_alignment(world, tmp_path, ("3ghi",)))
+    with patch.object(ti, "func_timeout", timed_out):
+        level, text = _prepare_report(query_set, tps, caplog)
+    assert level == logging.WARNING
+    assert text.startswith(
+        "No templates found before the time limit for chains A, B of query q"
+    )
+
+
+def test_report_is_logged_once_per_alignment_and_sequence(world, tmp_path, caplog):
+    chain = _query_set(_alignment(world, tmp_path)).queries["q"].chains[0]
+    query_set = InferenceQuerySet.model_validate(
+        {
+            "queries": {
+                f"q{i}": {"query_name": f"q{i}", "chains": [chain.model_dump()]}
+                for i in range(5)
+            }
+        }
+    )
+    tps = _tps(tmp_path, structure_directory=world.mmcif_directory)
+
+    _, text = _prepare_report(query_set, tps, caplog)
+
+    assert (
+        "chains A, B of query q0; chains A, B of query q1; chains A, B of query q2; "
+        "and 2 more queries: "
+    ) in text

@@ -30,6 +30,7 @@ import logging
 import multiprocessing as mp
 import os
 import threading
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from datetime import date
@@ -80,6 +81,12 @@ from openfold3.core.data.pipelines.preprocessing.template import (
     TEMPLATE_STRUCTURES_DIRNAME,
     TemplatePreprocessorSettings,
 )
+from openfold3.core.data.pipelines.preprocessing.template_report import (
+    AFTER_CUTOFF,
+    TemplateHitReport,
+    count_hits,
+    log_hit_report,
+)
 from openfold3.core.data.pipelines.sample_processing.template_candidates import (
     ChainTemplateInput,
     LRUMemo,
@@ -93,6 +100,8 @@ from openfold3.core.data.primitives.sequence.hash import (
 )
 from openfold3.core.data.primitives.sequence.template_hit_filter import (
     QueryMismatchError,
+    RejectReason,
+    RepScanState,
     TemplateHitFilter,
     TemplateHitFilterSettings,
     new_rep_scan_state,
@@ -198,7 +207,9 @@ class InferenceTemplateJob:
     """The preparation of one template alignment or hit table for one query sequence.
 
     ``key`` is ``seq-<sequence hash>.aln-<file content hash>``; ``paths`` are the
-    resolved paths by which the chains sharing the job name the file.
+    resolved paths by which the chains sharing the job name the file and ``chains``
+    their chain IDs by query name. ``from_colabfold`` is whether this run's ColabFold
+    search wrote ``path``.
     """
 
     key: str
@@ -206,23 +217,27 @@ class InferenceTemplateJob:
     path: Path
     query_sequence: str
     paths: list[Path]
+    chains: dict[str, list[str]]
+    from_colabfold: bool
 
 
 @dataclasses.dataclass(slots=True)
 class PrepareJobResult:
-    """The outcome of one preparation job (picklable)."""
+    """The outcome of one preparation job (picklable); ``report`` is None if the
+    alignment could not be scanned, which the job logs itself."""
 
     key: str
     status: str
     normalised_path: Path | None
     records: list[TemplateChainMetadata]
+    report: TemplateHitReport | None = None
 
 
 def _template_chains(
     query_set: InferenceQuerySet, tps: TemplatePreprocessorSettings
-) -> Iterator[Chain]:
+) -> Iterator[tuple[str, Chain]]:
     """The chains of the query set with template inputs and a template molecule
-    type."""
+    type, each with its query's name."""
     for query_name, query in query_set.queries.items():
         for chain in query.chains:
             if chain.template_alignment_file_path is None and not (
@@ -238,7 +253,7 @@ def _template_chains(
                     chain.molecule_type.name,
                 )
                 continue
-            yield chain
+            yield query_name, chain
 
 
 def validate_cif_direct_explicit(
@@ -298,7 +313,7 @@ def collect_inference_template_jobs(
             used.
     """
     jobs: dict[str, InferenceTemplateJob] = {}
-    for chain in _template_chains(query_set, tps):
+    for query_name, chain in _template_chains(query_set, tps):
         if chain.template_alignment_file_path is None:
             if chain.template_cif_chain_ids is not None:
                 validate_cif_direct_explicit(chain, ccd, letters)
@@ -341,8 +356,17 @@ def collect_inference_template_jobs(
         )
         if key not in jobs:
             kind = "m8" if path.name.endswith(M8_SUFFIX) else "alignment"
-            jobs[key] = InferenceTemplateJob(key, kind, path, query_sequence, [])
+            jobs[key] = InferenceTemplateJob(
+                key,
+                kind,
+                path,
+                query_sequence,
+                paths=[],
+                chains={},
+                from_colabfold=chain._template_alignment_from_colabfold,
+            )
         jobs[key].paths.append(path)
+        jobs[key].chains.setdefault(query_name, []).extend(chain.chain_ids)
     return list(jobs.values())
 
 
@@ -421,6 +445,7 @@ class _JobCtx:
     stopped: bool = False
     meta: PrepareMetadataIndex | None = None
     reader: Any = None
+    state: RepScanState | None = None
 
 
 def _write_file(dest: Path, write: Callable[[BinaryIO], object], ctx: _JobCtx) -> bool:
@@ -579,7 +604,9 @@ class PrepareMetadataIndex:
     downloading at most ``budget`` per job. A hit absent from the global index is
     rejected without a download when the cutoff is on or before the index's snapshot
     date (it was released after the snapshot, or the index builder dropped it).
-    Never pickled.
+    ``n_unavailable_after_cutoff`` counts the author chain lookups that found a record
+    without a structure that also fails the date check, ``budget_spent`` is whether a
+    structure was not looked up because of ``budget``. Never pickled.
     """
 
     def __init__(
@@ -604,6 +631,8 @@ class PrepareMetadataIndex:
             *[index for index in (global_, ctx.write) if index is not None],
             prefer=_available,
         )
+        self.n_unavailable_after_cutoff = 0
+        self.budget_spent = False
 
     @property
     def info(self) -> TemplateMetadataInfo:
@@ -634,9 +663,12 @@ class PrepareMetadataIndex:
     def get_by_author_chain(
         self, pdb_id: str, auth_chain_id: str
     ) -> TemplateChainMetadata | None:
-        return self._get(
+        record = self._get(
             pdb_id, lambda index: index.get_by_author_chain(pdb_id, auth_chain_id)
         )
+        if record is not None and not _available(record) and self.after_cutoff(record):
+            self.n_unavailable_after_cutoff += 1
+        return record
 
     def get_by_label_chain(
         self, pdb_id: str, label_chain_id: str
@@ -644,6 +676,9 @@ class PrepareMetadataIndex:
         return self._get(
             pdb_id, lambda index: index.get_by_label_chain(pdb_id, label_chain_id)
         )
+
+    def after_cutoff(self, record: TemplateChainMetadata) -> bool:
+        return self.cutoff is not None and record.release_date > self.cutoff
 
     def _get(
         self,
@@ -654,12 +689,13 @@ class PrepareMetadataIndex:
         if record is None:
             if self.skip_absent:
                 return None
-        elif _available(record) or (
-            self.cutoff is not None and record.release_date > self.cutoff
-        ):
+        elif _available(record) or self.after_cutoff(record):
             # A record that fails the date check is not resolved
             return record
-        if self.resolver is None or self.resolver.n_resolves >= self.budget:
+        if self.resolver is None:
+            return record
+        if self.resolver.n_resolves >= self.budget:
+            self.budget_spent = True
             return record
         self._resolve_entry(pdb_id)
         return get(self.read)
@@ -755,7 +791,8 @@ class M8HitRowReader:
 
     Each hit (``<pdb>_<label chain>``) is looked up, resolving its structure if
     needed, and aligned to the query with Kalign; hits that cannot be built are
-    skipped. ``built_rows`` keeps the built rows in table (stable e-value) order.
+    skipped and counted by reason in ``dropped``. ``built_rows`` keeps the built rows
+    in table (stable e-value) order.
     """
 
     def __init__(
@@ -772,6 +809,7 @@ class M8HitRowReader:
         )
         self.n_match_columns = len(self.query_sequence)
         self.built_rows: list[tuple[str, str, bytes]] = []
+        self.dropped: Counter[str] = Counter()
         self.rows_consumed = 0
         self.exhausted = False
         self.truncated_at: int | None = None
@@ -806,20 +844,30 @@ class M8HitRowReader:
             return None
         return record
 
-    def _build_row(self, hit: tuple[str, ...]) -> tuple[str, str, bytes] | None:
+    def _build_row(self, hit: tuple[str, ...]) -> tuple[str, str, bytes] | str:
+        """The alignment row of a hit, or why it is dropped."""
         if len(hit) != 2:
-            return None
+            return RejectReason.BAD_DESCRIPTION
         record = self._lookup(hit[0].lower(), hit[1])
-        if record is None or not _available(record):
-            return None
-        return kalign_hit_row(self.query_sequence, record)
+        if record is None:
+            return RejectReason.NO_METADATA
+        if not _available(record):
+            return (
+                AFTER_CUTOFF
+                if self.metadata.after_cutoff(record)
+                else RejectReason.NO_STRUCTURE
+            )
+        row = kalign_hit_row(self.query_sequence, record)
+        return RejectReason.MAPPING_ERROR if row is None else row
 
     def read(self, n: int) -> list[HitRow]:
         while self._next < len(self._hits):
             hit = self._hits[self._next]
             self._next += 1
             built = self._build_row(hit)
-            if built is not None:
+            if isinstance(built, str):
+                self.dropped[built] += 1
+            else:
                 self.built_rows.append(built)
                 self.rows_consumed = len(self.built_rows)
                 name, description, aligned = built
@@ -862,6 +910,7 @@ def _scan_job(
             if ctx.reader.n_hits == 0:
                 raise _NoAlignmentRows
         state = new_rep_scan_state(ctx.reader, job.query_sequence)
+        ctx.state = state
         hit_filter = TemplateHitFilter(
             TemplateHitFilterSettings(**template.filter.model_dump()),
             structure_mode=None,
@@ -870,6 +919,37 @@ def _scan_job(
     finally:
         if ctx.reader is not None:
             ctx.reader.close()
+
+
+def _hit_report(ctx: _JobCtx, status: str) -> TemplateHitReport | None:
+    """What became of the hits of a job's alignment; None if it was not scanned."""
+    if status == "no_alignment_rows":
+        return TemplateHitReport(n_selected=0, dropped={}, n_hits=0)
+    if status not in ("ok", "timeout_partial") or ctx.state is None:
+        return None
+    assert ctx.meta is not None  # set by _run_job
+    n_selected, dropped = count_hits(ctx.state, ctx.meta.cutoff)
+    n_hits: int | None
+    if isinstance(ctx.reader, M8HitRowReader):
+        dropped += ctx.reader.dropped
+        n_hits = ctx.reader.n_hits
+    else:
+        n_hits = len(ctx.state.evals) if ctx.state.exhausted else None
+        # The filter checks the structure before the date: the date is the reason
+        # that providing the structure would not change
+        n_recent = ctx.meta.n_unavailable_after_cutoff
+        dropped += Counter({AFTER_CUTOFF: n_recent})
+        dropped -= Counter({RejectReason.NO_STRUCTURE: n_recent})
+    report = TemplateHitReport(
+        n_selected=n_selected,
+        dropped=dict(dropped),
+        n_hits=n_hits,
+        n_realigned=ctx.state.n_realigned,
+        resolve_limit=ctx.meta.budget if ctx.meta.budget_spent else None,
+        timed_out=status == "timeout_partial",
+    )
+    # Without a hit examined (no templates wanted) there is nothing to report
+    return report if report.n_examined or n_hits == 0 or report.timed_out else None
 
 
 def _run_job(
@@ -945,6 +1025,7 @@ def _run_job(
                 if isinstance(ctx.reader, M8HitRowReader)
                 else []
             )
+            report = _hit_report(ctx, status)
         if status == "timeout_partial":
             kept = f"{len(records)} template chain records"
             if job.kind == "m8":
@@ -973,7 +1054,11 @@ def _run_job(
         write_alignment_a3m(normalised, job.query_sequence, rows)
 
     return PrepareJobResult(
-        key=job.key, status=status, normalised_path=normalised, records=records
+        key=job.key,
+        status=status,
+        normalised_path=normalised,
+        records=records,
+        report=report,
     )
 
 
@@ -1027,19 +1112,17 @@ def prepare_inference_template_inputs(
         )
         max_hits = effective_max_hits(template)
 
-        # Scans of alignments that cannot add a record are left to getitem
-        run_jobs = [j for j in jobs if j.kind == "m8" or resolver_can_add(tps)]
         worker = functools.partial(
             _run_job, template=template, tps=tps, cutoff=cutoff, max_hits=max_hits
         )
-        if tps.n_processes == 1 or len(run_jobs) <= 1:
-            results = [worker(job) for job in run_jobs]
+        if tps.n_processes == 1 or len(jobs) <= 1:
+            results = [worker(job) for job in jobs]
         else:
             executor = ProcessPoolExecutor(
                 tps.n_processes, mp_context=mp.get_context("forkserver")
             )
             try:
-                results = list(executor.map(worker, run_jobs, chunksize=tps.chunksize))
+                results = list(executor.map(worker, jobs, chunksize=tps.chunksize))
             finally:
                 executor.shutdown(wait=True, cancel_futures=True)
 
@@ -1061,18 +1144,25 @@ def prepare_inference_template_inputs(
             )
             tps.run_metadata_path = path
 
-        for job, result in zip(run_jobs, results, strict=True):
+        for job, result in zip(jobs, results, strict=True):
+            # Logged here: the log level is not set in worker processes
+            if result.report is not None:
+                log_hit_report(
+                    logger,
+                    result.report,
+                    chains=job.chains,
+                    path=job.path,
+                    from_colabfold=job.from_colabfold,
+                    is_m8=job.kind == "m8",
+                    cutoff=cutoff,
+                )
             if job.kind != "m8":
                 continue
             normalised = result.normalised_path
-            if normalised is None:
-                # An empty hit table means no hits, without a warning
-                log = (
-                    logger.info
-                    if result.status == "no_alignment_rows"
-                    else logger.warning
+            if normalised is None and result.status != "no_alignment_rows":
+                logger.warning(
+                    f"No templates from hit table {job.path} ({result.status})"
                 )
-                log(f"No templates from hit table {job.path} ({result.status})")
             # Chains of the job may name copies of the hit table at other paths
             for path in dict.fromkeys(job.paths):
                 tps.run_alignment_paths[m8_override_key(path, job.query_sequence)] = (

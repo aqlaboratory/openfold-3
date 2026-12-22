@@ -20,6 +20,7 @@ from pydantic import (
     BeforeValidator,
     DirectoryPath,
     FilePath,
+    PrivateAttr,
     field_serializer,
     field_validator,
     model_validator,
@@ -110,6 +111,9 @@ class Chain(BaseModel):
     ) = None
     sdf_file_path: FilePath | None = None
     cyclic: bool = False
+    # Whether this run's ColabFold search wrote template_alignment_file_path; not
+    # saved, so a query file that names the table of an earlier run counts as given
+    _template_alignment_from_colabfold: bool = PrivateAttr(default=False)
 
     @model_validator(mode="before")
     @classmethod

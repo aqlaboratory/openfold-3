@@ -685,6 +685,31 @@ class TestColabFoldQueryRunner:
                     f"is empty, but got {chain.template_alignment_file_path}"
                 )
 
+    def test_chain_records_that_colabfold_wrote_its_hit_table(self, tmp_path):
+        """The mark tells the table of this run from one given in the query, so it
+        is not saved with the query set."""
+        query_set = self._construct_monomer_query("TESTSEQUENCE")
+        mapper = collect_colabfold_msa_data(query_set)
+        (rep_id,) = mapper.rep_id_to_seq
+        main_msa = tmp_path / "main" / f"{rep_id}.npz"
+        hit_table = tmp_path / "template" / str(rep_id) / "colabfold_template.m8"
+        for path in (main_msa, hit_table):
+            path.parent.mkdir(parents=True)
+            path.touch()
+
+        query_set = add_msa_paths_to_iqs(query_set, mapper, tmp_path)
+
+        def marks(query_set):
+            return [
+                (c.template_alignment_file_path, c._template_alignment_from_colabfold)
+                for query in query_set.queries.values()
+                for c in query.chains
+            ]
+
+        assert marks(query_set) == [(hit_table, True)]
+        saved = InferenceQuerySet.model_validate_json(query_set.model_dump_json())
+        assert marks(saved) == [(hit_table, False)]
+
     @patch(_MOCK_QUERY_TARGET)
     def test_preprocess_rejects_an_existing_workspace(self, mock_query, tmp_path):
         query = self._construct_monomer_query("TESTSEQUENCE")

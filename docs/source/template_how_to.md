@@ -156,6 +156,21 @@ The templates of a chain are selected from its alignment, in file order: rows th
 The `template_entry_chain_ids` field is deprecated: the template pipeline no longer writes it, and a query that still has it gets a warning and the field is ignored; it will be removed. To use specific templates, give their structures directly (Section 2.3) or pass an alignment that contains only them.
 
 (23-cif-direct-templates)=
+#### Why a Chain Got No Templates
+
+While the inference inputs are prepared, one message is logged for each template alignment and query sequence. If the alignment has hits but none of them can be used, it is a warning:
+
+```
+No templates for chains A, B of query my_query: none of the 37 hits could be used.
+  Alignment: /path/to/colabfold_template.m8
+  Source: ColabFold search in this run; hits aligned to the query by OpenFold3 with Kalign
+  Dropped: 21 structure file unavailable (no_structure), 12 released after 2021-09-30, 4 too short (too_short)
+```
+
+`Source` is either the ColabFold search of this run or a file given in the query; the hit table of an earlier ColabFold search, reused through `template_alignment_file_path`, is a file given in the query. It also tells whether OpenFold3 aligned any hits itself with Kalign.
+
+If templates are selected, the same message is logged at the `INFO` level, with the number of selected templates.
+
 ### 2.3. CIF Direct Templates (No Alignments Required)
 
 OpenFold3 supports providing template structures directly as CIF files, including gzip-compressed `.cif.gz` files, without requiring pre-computed template alignments. Compressed CIF files can be supplied directly; manual decompression is not required. This is particularly useful for:

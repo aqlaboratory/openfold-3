@@ -1101,6 +1101,7 @@ def add_msa_paths_to_iqs(
                             stacklevel=2,
                         )
                     chain.template_alignment_file_path = template_alignment_file_path
+                    chain._template_alignment_from_colabfold = True
 
     return inference_query_set
 
