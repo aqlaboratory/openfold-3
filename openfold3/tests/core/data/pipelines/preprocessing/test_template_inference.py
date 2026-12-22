@@ -345,7 +345,7 @@ def _template_input(form: str, world, tmp_path: Path) -> dict:
         case "npz":
             # As a query set logged by an earlier version holds it
             path = directory / "cache_entry.npz"
-            np.savez(path, **{"1abc_A": np.zeros(1), "2def_A": np.zeros(1)})
+            np.savez(path, idx_map=np.zeros(1))
             return {
                 "template_alignment_file_path": str(path),
                 "template_entry_chain_ids": ["1abc_A", "2def_A"],
