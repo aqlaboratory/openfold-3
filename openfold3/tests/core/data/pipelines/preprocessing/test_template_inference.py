@@ -383,7 +383,7 @@ def test_m8_hits_are_read_by_author_chain(tmp_path, author):
     query = VDO_SEQUENCES[label]
 
     reader = ti.M8HitRowReader(
-        _m8(tmp_path / "hits.m8", [f"7vdo_{author}"]), query, index
+        _m8(tmp_path / "hits.m8", [f"7vdo_{author}"]), query, index, index
     )
     (row,) = reader.read(1)
 
@@ -536,6 +536,194 @@ def test_m8_hit_on_an_obsolete_entry_is_skipped(template_metadata_fixture, tmp_p
 
     assert urls and all("7qe7" in url.lower() for url in urls)
     assert _converted_hits(tps, m8, query) == ["1fdl_L", "1qbl_L", "1jhk_L"]
+
+
+# ColabFold hit tables saved by earlier versions name label chain IDs
+
+
+#: Label chain IDs of the 1fdl fixture's light (L) and heavy (H) chain hits
+FDL_AUTHOR_TO_LABEL = {"L": "A", "H": "B"}
+
+
+def _fdl_query(rep_id: str) -> str:
+    fasta = (FDL_DIR / "representatives.fasta").read_text().split(">")[1:]
+    return dict(entry.split("\n", 1) for entry in fasta)[rep_id].replace("\n", "")
+
+
+def _old_fdl_table(tmp_path: Path, rep_id: str) -> Path:
+    """The hit table of a 1fdl chain as earlier versions saved it."""
+    new = FDL_DIR / "template_alignments" / rep_id / "colabfold_template.m8"
+    table = pd.read_csv(new, sep="\t", header=None, dtype=str)
+    table[1] = [
+        f"{pdb_id}_{FDL_AUTHOR_TO_LABEL.get(author, author)}"
+        for pdb_id, author in table[1].str.split("_")
+    ]
+    path = tmp_path / rep_id / "colabfold_template.m8"
+    path.parent.mkdir()
+    table.to_csv(path, sep="\t", header=False, index=False)
+    return path
+
+
+def _fdl_tps(tmp_path, fixture) -> TemplatePreprocessorSettings:
+    return _tps(
+        tmp_path,
+        metadata_path=fixture.metadata_path,
+        structure_array_directory=fixture.structure_array_directory,
+    )
+
+
+def test_label_named_hit_tables_stop_the_run(template_metadata_fixture, tmp_path):
+    """Hit tables that name label chain IDs are an error, which names each of them."""
+    paths = {
+        rep_id: _old_fdl_table(tmp_path, rep_id) for rep_id in ("1fdl_A", "1fdl_B")
+    }
+    query_set = InferenceQuerySet.model_validate(
+        {
+            "queries": {
+                rep_id: {
+                    "query_name": rep_id,
+                    "chains": [
+                        {
+                            "molecule_type": "protein",
+                            "chain_ids": ["A"],
+                            "sequence": _fdl_query(rep_id),
+                            "template_alignment_file_path": str(path),
+                        }
+                    ],
+                }
+                for rep_id, path in paths.items()
+            }
+        }
+    )
+    tps = _fdl_tps(tmp_path, template_metadata_fixture)
+
+    with pytest.raises(ValueError, match="label chain IDs") as error:
+        prepare_inference_template_inputs(query_set, TEMPLATE, tps)
+
+    message = str(error.value)
+    assert all(str(path) in message for path in paths.values())
+    assert "1fdl_A is author chain L" in message
+    assert "1fdl_B is author chain H" in message
+
+
+def test_old_hit_table_with_equal_chain_ids_is_used(
+    template_metadata_fixture, tmp_path
+):
+    """Where the label and author chain IDs of every hit are the same (the lysozyme
+    hits), an old hit table reads the same as a new one."""
+    m8 = _old_fdl_table(tmp_path, "1fdl_C")
+    query = _fdl_query("1fdl_C")
+    tps = _fdl_tps(tmp_path, template_metadata_fixture)
+
+    prepare_inference_template_inputs(_query_set(m8, sequence=query), TEMPLATE, tps)
+
+    assert tps.run_alignment_paths[m8_override_key(m8, query)] is not None
+
+
+#: An entry of two proteins whose label and author chain IDs are swapped
+SWAPPED = [
+    make_metadata("1swp", "B", "A", VDO_SEQUENCES["A"], entity_id=1),
+    make_metadata("1swp", "A", "B", VDO_SEQUENCES["B"], entity_id=2),
+]
+
+
+def _read_table(path: Path, rows, query: str, records) -> ti.M8HitRowReader:
+    """A reader of ``rows`` after it has read all of them."""
+    path.write_text("".join("\t".join(map(str, row)) + "\n" for row in rows))
+    index = metadata_index(records)
+    reader = ti.M8HitRowReader(path, query, index, index)
+    while reader.read(1):
+        pass
+    return reader
+
+
+def _hit(template_id, identity, length, *cigar, gaps=0):
+    span = (1, length, 1, length)
+    return (101, template_id, identity, length, 0, gaps, *span, 1e-9, 100, *cigar)
+
+
+@pytest.mark.parametrize(
+    "identity, cigar",
+    [("1.000", True), ("1.000", False), ("100.0", False)],
+    ids=["colabfold", "no_cigar", "percent"],
+)
+def test_swapped_chain_ids_are_told_apart_by_identity(tmp_path, identity, cigar):
+    """Both chain IDs of a hit exist and belong to different proteins: the identity
+    the row states fits only the chain it was computed for."""
+    # The query is label chain A, author chain B
+    query = VDO_SEQUENCES["A"]
+    n = len(query)
+    columns = (f"{n}M",) if cigar else ()
+
+    def read(template_id):
+        rows = [_hit(template_id, identity, n, *columns)]
+        return _read_table(tmp_path / "hits.m8", rows, query, SWAPPED)
+
+    assert read("1swp_B").label_named_hit() is None
+    assert read("1swp_A").label_named_hit() == ("1swp_A", "B")
+
+
+def test_gapped_identity_follows_the_cigar(tmp_path):
+    """Insertions are query residues and deletions template residues, as in
+    ColabFold's tables."""
+    template = VDO_SEQUENCES["A"]
+    query = template[:20] + "GGG" + template[20:40] + template[45:]
+    n_columns = len(template) + 3
+    identity = (len(template) - 5) / n_columns
+    spans = (1, len(query), 1, len(template))
+    cigar = f"20M3I20M5D{len(template) - 45}M"
+    row = (identity, n_columns, 0, 2, *spans, 1e-9, 100, cigar)
+
+    def read(template_id):
+        rows = [(101, template_id, *row)]
+        return _read_table(tmp_path / "hits.m8", rows, query, SWAPPED)
+
+    assert read("1swp_B").label_named_hit() is None
+    assert read("1swp_A").label_named_hit() == ("1swp_A", "B")
+
+
+def test_gapped_hits_without_cigar_are_checked_by_name(tmp_path):
+    """Without the alignment the identity cannot be checked: a hit tells the two kinds
+    of chain ID apart only if its chain ID exists as one of them."""
+    query = VDO_SEQUENCES["A"]
+    renamed = [make_metadata("1ren", "H", "A", query)]
+
+    def read(template_id, records):
+        rows = [_hit(template_id, "1.000", len(query), gaps=1)]
+        return _read_table(tmp_path / "hits.m8", rows, query, records)
+
+    assert read("1ren_A", renamed).label_named_hit() == ("1ren_A", "H")
+    assert read("1ren_H", renamed).label_named_hit() is None
+    # Known limit: both chain IDs exist
+    assert read("1swp_A", SWAPPED).label_named_hit() is None
+
+
+def test_one_unmatched_hit_does_not_condemn_a_table(tmp_path):
+    """The hits decide together: an author chain ID missing from one entry (e.g.
+    renamed since the search) does not make a table an old one."""
+    query = VDO_SEQUENCES["A"]
+    n = len(query)
+    records = [*SWAPPED, make_metadata("1ren", "H", "A", query)]
+    rows = [_hit(hit, "1.000", n, f"{n}M") for hit in ("1ren_A", "1swp_B")]
+    reader = _read_table(tmp_path / "hits.m8", rows, query, records)
+    assert reader.label_named_hit() is None
+
+
+@pytest.mark.parametrize("chain_id", sorted(VDO_LABEL_TO_AUTHOR))
+def test_chains_of_equal_sequence_are_not_told_apart(tmp_path, chain_id):
+    """Known limit: the chains of 7VDO have one sequence, so nothing in a hit tells
+    which kind of chain ID it names; the author chain is used."""
+    query = VDO_SEQUENCES["A"]
+    n = len(query)
+    records = [
+        make_metadata("7vdo", author, label, query)
+        for label, author in VDO_LABEL_TO_AUTHOR.items()
+    ]
+    rows = [_hit(f"7vdo_{chain_id}", "1.000", n, f"{n}M")]
+    reader = _read_table(tmp_path / "hits.m8", rows, query, records)
+
+    assert reader.label_named_hit() is None
+    assert reader.built_rows[0][0] == f"7vdo_{chain_id}/1-{n}"
 
 
 def test_m8_conversion(world, tmp_path):

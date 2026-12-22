@@ -29,6 +29,7 @@ import io
 import logging
 import multiprocessing as mp
 import os
+import re
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
@@ -216,6 +217,8 @@ class PrepareJobResult:
     status: str
     normalised_path: Path | None
     records: list[TemplateChainMetadata]
+    #: See ``M8HitRowReader.label_named_hit``
+    label_named_hit: tuple[str, str] | None = None
 
 
 def _template_chains(
@@ -749,6 +752,76 @@ def write_alignment_a3m(
         tmp.unlink(missing_ok=True)
 
 
+#: How far the identity recomputed for a hit may be from the one its row states, for
+#: residues that differ between the search database and the entry (e.g. modified ones)
+_IDENTITY_TOLERANCE = 0.05
+#: A table is not read further once this many more of its hits fit a label chain ID
+#: than an author chain ID
+_LABEL_NAMED_LEAD = 3
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class M8Hit:
+    """One row of a hit table. ``identity`` is a fraction, starts are 1-based and
+    ``cigar`` is None for a gapped hit of a table without a CIGAR column."""
+
+    template_id: str
+    identity: float
+    query_start: int
+    template_start: int
+    cigar: str | None
+
+    def split_id(self) -> tuple[str, str] | None:
+        """The PDB ID and chain ID, or None if the name does not hold both."""
+        pdb_id, sep, chain_id = self.template_id.rpartition("_")
+        return (pdb_id.lower(), chain_id) if sep else None
+
+    def fits(self, query: str, template: str) -> bool | None:
+        """Whether the hit's alignment, applied to a template sequence, has the
+        identity the row states; None if the row does not hold its alignment."""
+        if self.cigar is None:
+            return None
+        q, t = self.query_start - 1, self.template_start - 1
+        n_columns = n_identical = 0
+        for length, op in re.findall(r"(\d+)([MID])", self.cigar):
+            n = int(length)
+            n_columns += n
+            if op == "M":
+                n_identical += sum(
+                    a == b for a, b in zip(query[q : q + n], template[t : t + n])
+                )
+            # I: query residues only, D: template residues only
+            q += n if op != "D" else 0
+            t += n if op != "I" else 0
+        if n_columns == 0:
+            return None
+        if t > len(template):
+            return False
+        return abs(n_identical / n_columns - self.identity) <= _IDENTITY_TOLERANCE
+
+
+def _parse_m8_hits(rows: pd.DataFrame) -> list[M8Hit]:
+    """The hits of a table of 12 or 13 columns, in row order."""
+    # BLAST states the identity in percent, MMseqs2 and ColabFold as a fraction
+    scale = 100 if (rows[2] > 1).any() else 1
+    hits = []
+    for row in rows.itertuples(index=False, name=None):
+        cigar = str(row[12]) if len(row) == 13 else None
+        if cigar is None and row[5] == 0:
+            # Without gap openings, the alignment is one stretch of pairs
+            cigar = f"{row[3]}M"
+        hits.append(
+            M8Hit(
+                template_id=str(row[1]),
+                identity=row[2] / scale,
+                query_start=row[6],
+                template_start=row[8],
+                cigar=cigar,
+            )
+        )
+    return hits
+
+
 class M8HitRowReader:
     """Reads an m8 hit table as alignment rows, one per read, for the scan at
     prepare_data.
@@ -758,14 +831,24 @@ class M8HitRowReader:
     aligned to the query with Kalign; hits that cannot be built are skipped. The
     index's record names the label chain whose structure is used. ``built_rows``
     keeps the built rows in table (stable e-value) order.
+
+    Earlier versions of OpenFold3 saved ColabFold's hits by label chain ID. Each hit
+    read is therefore also compared with the chain its ID names as a label chain ID,
+    among the records in ``loaded`` (no structure is resolved for it);
+    ``label_named_hit`` tells whether the table is such an old one.
     """
 
     def __init__(
-        self, path: Path, query_sequence: str, metadata: PrepareMetadataIndex
+        self,
+        path: Path,
+        query_sequence: str,
+        metadata: TemplateMetadataIndex | PrepareMetadataIndex,
+        loaded: TemplateMetadataIndex,
     ) -> None:
         path = Path(path)
         self.query_sequence = query_sequence.upper()
         self.metadata = metadata
+        self.loaded = loaded
         self.source = AlignmentSource.from_file(path)
         self.query = QueryRow(
             name="query",
@@ -777,7 +860,9 @@ class M8HitRowReader:
         self.rows_consumed = 0
         self.exhausted = False
         self.truncated_at: int | None = None
-        self._hits: list[tuple[str, ...]] = []
+        self._n_author_named = 0
+        self._label_named: list[tuple[str, str]] = []
+        self._hits: list[M8Hit] = []
         # An empty file has no rows
         if path.read_text().strip():
             rows = pd.read_csv(path, sep="\t", header=None)
@@ -788,23 +873,63 @@ class M8HitRowReader:
                 )
             # Stable, so hits with equal e-values keep their order in the file
             rows = rows.sort_values(10, kind="stable", ignore_index=True)
-            self._hits = [
-                tuple(str(template_id).rsplit("_", 1))
-                for template_id in rows[1].tolist()
-            ]
+            self._hits = _parse_m8_hits(rows)
         self.n_hits = len(self._hits)
         self._next = 0
 
-    def _build_row(self, hit: tuple[str, ...]) -> tuple[str, str, bytes] | None:
-        if len(hit) != 2:
+    def _count_chain_id_kind(
+        self,
+        hit: M8Hit,
+        pdb_id: str,
+        chain_id: str,
+        author: TemplateChainMetadata | None,
+    ) -> None:
+        """Counts a hit whose chain ID fits only as an author or only as a label
+        chain ID. A hit that fits as both, or as neither, tells nothing."""
+        label = self.loaded.get_by_label_chain(pdb_id, chain_id)
+        if (
+            author is not None
+            and label is not None
+            and author.label_chain_id == label.label_chain_id
+        ):
+            return
+
+        def fits(record: TemplateChainMetadata | None) -> bool:
+            if record is None:
+                return False
+            # Without the alignment, a chain of that name is all there is to check
+            return hit.fits(self.query_sequence, record.sequence.upper()) is not False
+
+        fits_author, fits_label = fits(author), fits(label)
+        if fits_author and not fits_label:
+            self._n_author_named += 1
+        elif fits_label and not fits_author:
+            assert label is not None  # it fits
+            self._label_named.append((hit.template_id, label.auth_chain_id))
+
+    def label_named_hit(self) -> tuple[str, str] | None:
+        """A hit named by label chain ID and the author chain ID it should have, if
+        more of the hits read so far fit only as label than only as author chain
+        IDs; else None."""
+        if len(self._label_named) > self._n_author_named:
+            return self._label_named[0]
+        return None
+
+    def _build_row(self, hit: M8Hit) -> tuple[str, str, bytes] | None:
+        ids = hit.split_id()
+        if ids is None:
             return None
-        record = self.metadata.get_by_author_chain(hit[0].lower(), hit[1])
+        record = self.metadata.get_by_author_chain(*ids)
+        self._count_chain_id_kind(hit, *ids, record)
         if record is None or not _available(record):
             return None
         return kalign_hit_row(self.query_sequence, record)
 
     def read(self, n: int) -> list[HitRow]:
-        while self._next < len(self._hits):
+        while (
+            self._next < len(self._hits)
+            and len(self._label_named) - self._n_author_named < _LABEL_NAMED_LEAD
+        ):
             hit = self._hits[self._next]
             self._next += 1
             built = self._build_row(hit)
@@ -847,7 +972,9 @@ def _scan_job(
             if ctx.reader.empty_file:
                 raise _NoAlignmentRows
         else:
-            ctx.reader = M8HitRowReader(job.path, job.query_sequence, ctx.meta)
+            ctx.reader = M8HitRowReader(
+                job.path, job.query_sequence, ctx.meta, ctx.meta.read
+            )
             if ctx.reader.n_hits == 0:
                 raise _NoAlignmentRows
         state = new_rep_scan_state(ctx.reader, job.query_sequence)
@@ -929,11 +1056,9 @@ def _run_job(
         with ctx.lock:
             ctx.stopped = True
             records = list(ctx.write.records())
-            rows = (
-                list(ctx.reader.built_rows)
-                if isinstance(ctx.reader, M8HitRowReader)
-                else []
-            )
+            is_m8 = isinstance(ctx.reader, M8HitRowReader)
+            rows = list(ctx.reader.built_rows) if is_m8 else []
+            label_named_hit = ctx.reader.label_named_hit() if is_m8 else None
         if status == "timeout_partial":
             kept = f"{len(records)} template chain records"
             if job.kind == "m8":
@@ -962,8 +1087,38 @@ def _run_job(
         write_alignment_a3m(normalised, job.query_sequence, rows)
 
     return PrepareJobResult(
-        key=job.key, status=status, normalised_path=normalised, records=records
+        key=job.key,
+        status=status,
+        normalised_path=normalised,
+        records=records,
+        label_named_hit=label_named_hit,
     )
+
+
+def _check_author_named(
+    jobs: list[InferenceTemplateJob], results: list[PrepareJobResult]
+) -> None:
+    """Raises if a hit table names its hits by label chain ID, as the
+    ``colabfold_template.m8`` files of earlier versions do.
+
+    Raises:
+        ValueError: naming every such hit table.
+    """
+    old_tables = [
+        f"  {path} (e.g. {result.label_named_hit[0]} is author chain "
+        f"{result.label_named_hit[1]})"
+        for job, result in zip(jobs, results, strict=True)
+        if result.label_named_hit is not None
+        for path in dict.fromkeys(job.paths)
+    ]
+    if old_tables:
+        raise ValueError(
+            "These .m8 template hit tables name label chain IDs, but .m8 files are "
+            "read by author chain ID:\n" + "\n".join(old_tables) + "\n"
+            "Earlier versions of OpenFold3 saved colabfold_template.m8 files this way. "
+            "Query the ColabFold server again to replace them, or remove "
+            "template_alignment_file_path from the chains to run without them."
+        )
 
 
 def prepare_inference_template_inputs(
@@ -981,8 +1136,9 @@ def prepare_inference_template_inputs(
 
     Raises:
         ValueError:
-            For template inputs that cannot be used, or a global metadata index of
-            another version or one-letter table (``TemplateMetadataVersionError``).
+            For template inputs that cannot be used, hit tables that name label
+            chain IDs, or a global metadata index of another version or one-letter
+            table (``TemplateMetadataVersionError``).
     """
     ccd = open_ccd(tps.ccd_file_path)
     global_index = None
@@ -1031,6 +1187,8 @@ def prepare_inference_template_inputs(
                 results = list(executor.map(worker, run_jobs, chunksize=tps.chunksize))
             finally:
                 executor.shutdown(wait=True, cancel_futures=True)
+
+        _check_author_named(run_jobs, results)
 
         # Merge in job order, so the run-local index does not depend on scheduling
         records = DictTemplateMetadataIndex(
