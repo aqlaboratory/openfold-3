@@ -323,7 +323,8 @@ def test_format_check_rejects_legacy_files(tmp_path):
 
 
 def test_format_check_accepts_hits_without_length(tmp_path):
-    """Hit rows need no 'length:N': the earlier a3m_realign.a3m is read as it is."""
+    """Hit rows need no 'length:N' to have the hit form. (The rows of this file are
+    not aligned to a query, which the check against a query sequence refuses.)"""
     source = _write_text(tmp_path / "legacy.a3m", LEGACY_A3M)
     _sniff(source)
     with open_alignment_reader(source, settings=INFERENCE) as reader:
@@ -332,6 +333,34 @@ def test_format_check_accepts_hits_without_length(tmp_path):
         ("2jsf_A/4-73", "", None),
         ("4ut6_A/291-361", "", None),
     ]
+
+
+@pytest.mark.parametrize(
+    "query_row, n_query, accepted",
+    [
+        pytest.param(True, 14, True, id="query_row"),
+        pytest.param(True, 15, False, id="query_row_other_length"),
+        pytest.param(False, 14, True, id="no_query_row"),
+        pytest.param(False, 15, False, id="no_query_row_other_length"),
+    ],
+)
+def test_format_check_compares_columns_to_the_query(
+    tmp_path, query_row, n_query, accepted
+):
+    text = ">1abc_A/1-14\nMKLLVVDDAGQKFT\n"
+    if query_row:
+        text = ">query\nMKLLVVDDAGQKFT\n" + text
+    source = _write_text(tmp_path / "x.a3m", text)
+    query = "MKLLVVDDAGQKFTA"[:n_query]
+    if accepted:
+        sniff_template_alignment_format(
+            source, settings=INFERENCE, query_sequence=query
+        )
+    else:
+        with pytest.raises(ValueError, match="14 match columns.*15 residues"):
+            sniff_template_alignment_format(
+                source, settings=INFERENCE, query_sequence=query
+            )
 
 
 def test_format_check_rejects_an_out_of_order_row(tmp_path):
