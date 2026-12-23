@@ -386,6 +386,8 @@ class InferenceJobConfig(BaseModel):
     # Whether template features are computed; without templates, chains get empty
     # template features whatever template inputs they name
     use_templates: bool = True
+    # (query_id, seed) pairs that are not predicted, e.g. already completed seeds
+    skip_datapoints: list[tuple[str, int]] = []
 
 
 class InferenceDatasetSpec(DatasetSpec):

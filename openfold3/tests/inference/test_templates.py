@@ -85,14 +85,13 @@ class TemplateRmsdCase:
 
 
 CASES = [
-    # Observed on of3-p2-155k, tightly clustered, at both sample counts:
-    #   N=5           off mean ≈ 16.4 Å (15.5-17.5), on mean ≈ 0.26 Å (0.23-0.30)
-    #   N=8, MPS      off 16.58 ± 0.68,              on 0.26 ± 0.02
-    # Raising the sample count moved neither mean, and the MPS numbers match hardware
-    # that does not share its RNG stream — so this case is genuinely insensitive to the
-    # draw, not merely reproducible within one. Thresholds keep a wide margin so they
-    # tolerate precision/hardware variance but still fail if templates are ignored
-    # (then on ≈ off ≈ 16 Å).
+    # The test runs the default checkpoint (run_inference passes none). Observed on
+    # openbind-2025-06-30-174k, 8 samples, seed 42, NVIDIA GB10:
+    #   off 17.89 ± 1.41 (15.98-19.93)   on 0.16 ± 0.03 (0.13-0.21)
+    # The thresholds were set on the earlier default, of3-p2-155k (off ≈ 16.5, on ≈
+    # 0.26, steady across sample counts and on MPS, whose RNG stream differs). Both
+    # checkpoints leave a wide margin: the bounds tolerate precision/hardware variance
+    # but still fail if templates are ignored (then on ≈ off ≈ 16-18 Å).
     TemplateRmsdCase(
         pdb_id="1a8q",
         chain="A",
@@ -117,27 +116,19 @@ CASES = [
     # meaningful quantity. If templates are ignored again, on collapses onto off
     # (~23.7 Å) and both the max and separation checks fail.
     #
-    # Three runs on of3-p2-155k, 5 samples each (one on the original hardware, two on
-    # an NVIDIA GB10) put the means in a narrow band:
-    #     off mean  23.39 / 23.70 / 23.83   (per-sample 21.8-26.1)
-    #     on  mean  12.70 / 12.74 / 12.78   (per-sample  8.6-22.8)
-    #     off - on  10.61 / 11.00 / 11.09
-    # Those three agree to 0.08 Å, which is less reassuring than it looks: all three ran
-    # on CUDA-family hardware, which shares one RNG stream, so they replay the same draw.
-    # A fourth run at 8 samples on MPS — an independent stream — is the real check:
-    #     off 23.77 ± 1.25   on 12.07 ± 2.83   off - on 11.70
-    # It agrees to within 5%, so the case is genuinely insensitive to the draw. Note the
-    # on-condition is not the tidy bimodal it first appeared: MPS spreads continuously
-    # over 8.2-15.5 with nothing near the no-template value.
-    #
-    # Bounds leave >=32% headroom to the nearest observation. The with-template max is
-    # the tightest of the three at 3.9 SE above the measured mean — right at the 4 SE
-    # that test_inference_full's rule asks for. That rule's second term (1.5x the mean)
-    # would demand 18.1 Å here, which would collide with the 18.0 Å off floor and make
-    # the pair meaningless; it is a stand-in for *unmeasured* cross-backend offset, and
-    # for this case that offset is now measured at 5%. So 16.0 stands. The separation
-    # check is the robust claim regardless: off and on move together with hardware, and
-    # it holds with ~2x margin.
+    # Observed on the default checkpoint, openbind-2025-06-30-174k, 8 samples, seed
+    # 42, NVIDIA GB10:
+    #     off 23.48 ± 1.24 (21.8-25.3)   on 11.30 ± 2.37 (9.3-16.5)   off - on 12.18
+    # The bounds were set on the earlier default, of3-p2-155k, where on was ≈ 12.7
+    # (three CUDA-family runs agreeing to 0.08 Å, which replay one RNG stream) and an
+    # 8-sample MPS run, an independent stream, gave off 23.77 ± 1.25, on 12.07 ± 2.83.
+    # Both checkpoints keep the margins: the off floor (18.0) is below every off
+    # sample, the with-template max (16.0) is 5.6 SE above the on mean here (3.9 on
+    # the MPS run), and the separation check (6.0) holds with ~2x margin. The
+    # on-condition spreads continuously, and single samples can reach the max (16.5
+    # above), which is why the bounds apply to the mean. A stricter max (e.g. 1.5x the
+    # mean) would collide with the 18.0 off floor. The separation is the robust claim:
+    # off and on move together with hardware.
     TemplateRmsdCase(
         pdb_id="1y57",
         chain="A",

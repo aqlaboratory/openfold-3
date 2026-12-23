@@ -9,19 +9,19 @@ description: "Run an OpenFold3 (OF3) structure prediction on a query.json via `r
 
 `docs/source/inference.md` is the authoritative guide to running and configuring inference — **read the relevant section before changing any setting** rather than working from memory. This skill does not restate it.
 
-| What you need | Where |
-|---|---|
-| MSA modes (ColabFold server / precomputed / MSA-free), incl. `align-msa-server` pre-batching | `inference.md` §3.2, §3.4 |
-| `runner.yml` mechanics, persistent `$OPENFOLD_CACHE/runner.yml`, model_update customization | `inference.md` §3.3 |
-| Seeds & diffusion samples (`--num-model-seeds`, `experiment_settings.seeds`) | `inference.md` §3.3 🌱 |
-| Output format & content (`structure_format: pdb`, `write_latent_outputs`, `write_full_confidence_scores`) | `inference.md` §3.3 📦/⏩, §4.5 |
-| Low-memory mode, multi-GPU/multi-node, AMD ROCm/Triton, Apple Silicon MPS | `inference.md` §3.3 🧠/🖥️/🔴/🍎 |
-| Templates, incl. CIF-direct mode | `inference.md` §3.3 🧬, `docs/source/template_how_to.md` |
-| Precomputed MSA layout and pairing rules | `docs/source/precomputed_msa_how_to.md` |
-| Pocket constraints (enable/disable, sampling settings) | `inference.md` §3.5 |
-| Kernel choice + which pixi env each kernel needs | `docs/source/kernels.md` |
-| Output directory layout and every confidence field | `inference.md` §4 (§4.1 predictions, §4.2–4.3 MSAs, §4.4 metadata) |
-| Full list of overridable config keys | `examples/reference_full_config/full_config.yml`, `docs/source/configuration_reference.md` |
+| What you need                                                                                             | Where                                                                                      |
+| --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| MSA modes (ColabFold server / precomputed / MSA-free), incl. `align-msa-server` pre-batching              | `inference.md` §3.2, §3.4                                                                  |
+| `runner.yml` mechanics, persistent `$OPENFOLD_CACHE/runner.yml`, model_update customization               | `inference.md` §3.3                                                                        |
+| Seeds & diffusion samples (`--num-model-seeds`, `experiment_settings.seeds`)                              | `inference.md` §3.3 🌱                                                                     |
+| Output format & content (`structure_format: pdb`, `write_latent_outputs`, `write_full_confidence_scores`) | `inference.md` §3.3 📦/⏩, §4.5                                                            |
+| Low-memory mode, multi-GPU/multi-node, AMD ROCm/Triton, Apple Silicon MPS                                 | `inference.md` §3.3 🧠/🖥️/🔴/🍎                                                            |
+| Templates, incl. CIF-direct mode                                                                          | `inference.md` §3.3 🧬, `docs/source/template_how_to.md`                                   |
+| Precomputed MSA layout and pairing rules                                                                  | `docs/source/precomputed_msa_how_to.md`                                                    |
+| Pocket constraints (enable/disable, sampling settings)                                                    | `inference.md` §3.5                                                                        |
+| Kernel choice + which pixi env each kernel needs                                                          | `docs/source/kernels.md`                                                                   |
+| Output directory layout and every confidence field                                                        | `inference.md` §4 (§4.1 predictions, §4.2–4.3 MSAs, §4.4 metadata)                         |
+| Full list of overridable config keys                                                                      | `examples/reference_full_config/full_config.yml`, `docs/source/configuration_reference.md` |
 
 Ready-made runner yamls for the common cases (`low_mem.yml`, `multiple_gpu.yml`, `output_settings.yml`, `cuequivariance.yml`, `triton.yml`) are in `examples/example_runner_yamls/` — pass one with `--runner-yaml` instead of hand-writing the `model_update` block.
 
@@ -48,6 +48,7 @@ Configuration comes from three layers, later overriding earlier: `$OPENFOLD_CACH
 Before committing to the user's actual (possibly large/expensive) job, confirm the environment and the query are both sound. Two independent checks — offer both, they catch different things:
 
 **a. Environment/install smoke test** — runs a small built-in case end-to-end and checks the numeric output against known-good ranges. Confirms the accelerator, checkpoint, and kernels all work, independent of the user's own query:
+
 ```bash
 # fastest, fully offline (~30s, verified): single mode combo, no MSA server call
 pixi run -e <env> pytest openfold3/tests/inference/test_inference_full.py \
@@ -57,9 +58,11 @@ pixi run -e <env> pytest openfold3/tests/inference/test_inference_full.py \
 # including a real ColabFold server call for the msa-server combos
 pixi run -e <env> pytest openfold3/tests/inference/test_inference_full.py -k ubiquitin -v --log-cli-level=INFO
 ```
+
 Requires an accelerator (CUDA/ROCm/MPS) and downloaded model weights; skips cleanly otherwise. Drop `-k ubiquitin` to run the full parametrized suite (every bundled case × every combo) — much slower, only worth it after a real config change, not as a pre-flight check.
 
 **b. Run the user's actual query.json once, with defaults, into a scratch dir, and inspect the output tree.** Layout is documented in `inference.md` §4; what's worth actually *looking at* rather than confirming exists:
+
 - `summary.txt` (top level, not in the docs): `Failed Queries` should be 0 — check this first.
 - `inference_query_set.json`: the chains/molecule types OF3 actually parsed — the fastest way to catch a query.json that validated but didn't mean what you thought (wrong chain merged, sequence typo, ligand not recognized).
 - `experiment_config.json`: the resolved settings actually used — catches "my runner.yml override didn't apply".
