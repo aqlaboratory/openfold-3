@@ -21,6 +21,8 @@ from openfold3.core.metrics.confidence import (
     probs_to_expected_error,
 )
 from openfold3.core.metrics.sample_ranking import (
+    compute_chain_pair_iptm,
+    compute_chain_ptm,
     compute_has_clash,
     compute_ptm,
     full_complex_sample_ranking_metric,
@@ -235,6 +237,158 @@ class TestConfidenceMetrics(unittest.TestCase):
         )
         expected = 0.8 * scores["iptm"] + 0.2 * scores["ptm"]
         assert torch.allclose(scores["sample_ranking_score"], expected, atol=1e-6)
+
+    def test_compute_chain_ptm_ignores_padded_tokens(self):
+        # 2 real chains (asym_id 1 and 2) followed by padded tokens (asym_id 0, mask 0).
+        asym_id = torch.tensor([1, 1, 1, 1, 2, 2, 2, 2], dtype=torch.long)
+        batch, output, has_frame, ptm_kwargs = self._ranking_inputs(asym_id)
+
+        unpadded = compute_chain_ptm(
+            batch=batch, outputs=output, has_frame=has_frame, **ptm_kwargs
+        )["chain_ptm"]
+
+        pad = 3
+        n_total = asym_id.numel() + pad
+        S, _, _, B = output["pae_logits"].shape
+        padded_logits = torch.zeros(S, n_total, n_total, B)
+        padded_logits[:, : asym_id.numel(), : asym_id.numel(), :] = output["pae_logits"]
+        padded_has_frame = torch.cat(
+            [has_frame, torch.zeros(S, pad, dtype=torch.bool)], dim=-1
+        )
+        padded_batch = {
+            "asym_id": torch.cat([asym_id, torch.zeros(pad, dtype=torch.long)]),
+            "token_mask": torch.cat([torch.ones(asym_id.numel()), torch.zeros(pad)]),
+        }
+
+        padded = compute_chain_ptm(
+            batch=padded_batch,
+            outputs={"pae_logits": padded_logits},
+            has_frame=padded_has_frame,
+            **ptm_kwargs,
+        )["chain_ptm"]
+
+        assert set(padded.keys()) == {1, 2}
+        for cid in (1, 2):
+            assert torch.allclose(padded[cid], unpadded[cid], atol=1e-6)
+
+    def test_compute_chain_pair_iptm_ignores_padded_tokens(self):
+        # Padding tokens (asym_id 0, token_mask 0) must not create bogus chain pairs
+        # or dilute bespoke_iptm for real chain pairs.
+        asym_id = torch.tensor([1, 1, 1, 1, 2, 2, 2, 2], dtype=torch.long)
+        batch, output, has_frame, ptm_kwargs = self._ranking_inputs(asym_id)
+        batch["is_ligand"] = torch.zeros(asym_id.numel(), dtype=torch.bool)
+
+        unpadded = compute_chain_pair_iptm(
+            batch=batch,
+            logits=output["pae_logits"],
+            has_frame=has_frame,
+            **ptm_kwargs,
+        )
+
+        pad = 3
+        n_total = asym_id.numel() + pad
+        S, _, _, B = output["pae_logits"].shape
+        padded_logits = torch.zeros(S, n_total, n_total, B)
+        padded_logits[:, : asym_id.numel(), : asym_id.numel(), :] = output["pae_logits"]
+        padded_has_frame = torch.cat(
+            [has_frame, torch.zeros(S, pad, dtype=torch.bool)], dim=-1
+        )
+        padded_batch = {
+            "asym_id": torch.cat([asym_id, torch.zeros(pad, dtype=torch.long)]),
+            "token_mask": torch.cat([torch.ones(asym_id.numel()), torch.zeros(pad)]),
+            "is_ligand": torch.zeros(n_total, dtype=torch.bool),
+        }
+
+        padded = compute_chain_pair_iptm(
+            batch=padded_batch,
+            logits=padded_logits,
+            has_frame=padded_has_frame,
+            **ptm_kwargs,
+        )
+
+        assert set(padded["chain_pair_iptm"].keys()) == {"(1,2)"}
+        assert set(padded["bespoke_iptm"].keys()) == {"(1,2)"}
+        assert torch.allclose(
+            padded["chain_pair_iptm"]["(1,2)"],
+            unpadded["chain_pair_iptm"]["(1,2)"],
+            atol=1e-6,
+        )
+        assert torch.allclose(
+            padded["bespoke_iptm"]["(1,2)"],
+            unpadded["bespoke_iptm"]["(1,2)"],
+            atol=1e-6,
+        )
+
+    def test_compute_chain_metrics_all_masked(self):
+        S, N, B = 2, 4, 64
+        batch = {
+            "asym_id": torch.zeros(N, dtype=torch.long),
+            "token_mask": torch.zeros(N),
+            "is_ligand": torch.zeros(N, dtype=torch.bool),
+        }
+        logits = torch.zeros(S, N, N, B)
+        has_frame = torch.zeros(S, N, dtype=torch.bool)
+        ptm_kwargs = {"bin_min": 0, "bin_max": 32, "no_bins": B}
+
+        ptm = compute_chain_ptm(
+            batch=batch,
+            outputs={"pae_logits": logits},
+            has_frame=has_frame,
+            **ptm_kwargs,
+        )
+        assert ptm["chain_ptm"] == {}
+
+        pair = compute_chain_pair_iptm(
+            batch=batch, logits=logits, has_frame=has_frame, **ptm_kwargs
+        )
+        assert pair["chain_pair_iptm"] == {}
+        assert pair["bespoke_iptm"] == {}
+
+    def test_compute_chain_pair_iptm_single_chain_padded_is_empty(self):
+        # A padded single chain must not pair with padding asym_id 0.
+        asym_id = torch.tensor([1, 1, 1, 1, 0, 0], dtype=torch.long)
+        token_mask = torch.tensor([1, 1, 1, 1, 0, 0], dtype=torch.float32)
+        batch = {
+            "asym_id": asym_id,
+            "token_mask": token_mask,
+            "is_ligand": torch.zeros(6, dtype=torch.bool),
+        }
+        logits = torch.zeros(1, 6, 6, 64)
+        has_frame = torch.tensor([[True, True, True, True, False, False]])
+        pair = compute_chain_pair_iptm(
+            batch=batch,
+            logits=logits,
+            has_frame=has_frame,
+            bin_min=0,
+            bin_max=32,
+            no_bins=64,
+        )
+        assert pair["chain_pair_iptm"] == {}
+        assert pair["bespoke_iptm"] == {}
+
+    def test_compute_has_clash_ignores_masked_atoms_in_polymer_check(self):
+        # A masked non-polymer atom sharing a polymer chain's asym_id must not
+        # drop that chain from clash detection.
+        asym_id = torch.tensor([1, 1, 1, 2, 2], dtype=torch.long)
+        is_polymer = torch.tensor([True, True, False, True, True], dtype=torch.bool)
+        atom_mask = torch.tensor([True, True, False, True, True], dtype=torch.bool)
+        pos = torch.zeros(1, 5, 3, dtype=torch.float32)
+        pos[0, 0] = torch.tensor([0.0, 0.0, 0.0])
+        pos[0, 1] = torch.tensor([5.0, 0.0, 0.0])
+        pos[0, 2] = torch.tensor([50.0, 0.0, 0.0])
+        pos[0, 3] = torch.tensor([0.5, 0.0, 0.0])
+        pos[0, 4] = torch.tensor([5.5, 0.0, 0.0])
+
+        has_clash = compute_has_clash(
+            asym_id=asym_id,
+            atom_positions_predicted=pos,
+            atom_mask=atom_mask,
+            is_polymer=is_polymer,
+            threshold=1.1,
+            violation_abs=1,
+            violation_frac=0.5,
+        )
+        assert torch.allclose(has_clash, torch.tensor([1.0]))
 
 
 if __name__ == "__main__":

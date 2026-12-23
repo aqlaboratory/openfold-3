@@ -142,10 +142,14 @@ def compute_has_clash(
     """
     device = atom_positions_predicted.device
     dtype = atom_positions_predicted.dtype
-    unique_chains = torch.unique(asym_id).tolist()
+    atom_mask = atom_mask.bool()
+    unique_chains = torch.unique(asym_id[atom_mask]).tolist()
     num_samples = atom_positions_predicted.size(0)
     polymer_chains = list(
-        filter(lambda aid: ((asym_id != aid) | is_polymer).all(), unique_chains)
+        filter(
+            lambda aid: ((asym_id != aid) | ~atom_mask | is_polymer).all(),
+            unique_chains,
+        )
     )
     num_chains = len(polymer_chains)
 
@@ -199,7 +203,7 @@ def compute_chain_ptm(
     token_mask = batch["token_mask"].bool()
 
     ptm_by_asym_id = {}
-    for asym_id in batch["asym_id"].unique():
+    for asym_id in batch["asym_id"][token_mask].unique():
         mask_i = token_mask & (batch["asym_id"] == asym_id)
         chain_ptm = compute_ptm(
             outputs["pae_logits"],
@@ -236,7 +240,7 @@ def compute_chain_pair_iptm(
     device = logits.device
     dtype = logits.dtype
 
-    unique_chains = torch.unique(asym_id).tolist()
+    unique_chains = torch.unique(asym_id[token_mask]).tolist()
     num_chains = len(unique_chains)
     num_samples = logits.size(0)
 
@@ -262,10 +266,13 @@ def compute_chain_pair_iptm(
             chain_pair_iptm[:, i, j] = iptm
             chain_pair_iptm[:, j, i] = iptm
 
-    chain_has_frame = torch.stack(
-        [(chain_mask & has_frame).any(dim=-1) for chain_mask in chain_masks],
-        dim=-1,
-    )  # [num_samples, num_chains]
+    if num_chains > 0:
+        chain_has_frame = torch.stack(
+            [(chain_mask & has_frame).any(dim=-1) for chain_mask in chain_masks],
+            dim=-1,
+        )  # [num_samples, num_chains]
+    else:
+        chain_has_frame = torch.zeros((num_samples, 0), device=device, dtype=torch.bool)
     chain_is_ligand = torch.tensor(
         [
             (chain_mask & is_ligand).sum() * 2 >= chain_mask.sum()
