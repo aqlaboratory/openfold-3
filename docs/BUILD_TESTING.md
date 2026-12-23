@@ -58,4 +58,3 @@ python -m pytest --pyargs openfold3
 Running with `--pyargs` is important here — it runs tests against the
 **installed** package in `.venv/`, not against the source tree, which is the
 point of this exercise (confirming the packaged artifact actually works).
-

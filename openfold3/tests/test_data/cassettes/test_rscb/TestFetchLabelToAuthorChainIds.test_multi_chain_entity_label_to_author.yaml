@@ -1,0 +1,42 @@
+interactions:
+- request:
+    body: '{"query": "\nquery($ids: [String!]!) {\n  entries(entry_ids: $ids) {\n    rcsb_id\n    polymer_entities
+      {\n      rcsb_polymer_entity_container_identifiers {\n        asym_ids\n        auth_asym_ids\n      }\n    }\n  }\n}\n",
+      "variables": {"ids": ["7vdo"]}}'
+    headers:
+      Accept:
+      - '*/*'
+      Accept-Encoding:
+      - gzip, deflate, br, zstd
+      Connection:
+      - keep-alive
+      Content-Length:
+      - '257'
+      Content-Type:
+      - application/json
+      User-Agent:
+      - python-requests/2.34.2
+    method: POST
+    uri: https://data.rcsb.org/graphql
+  response:
+    body:
+      string: '{"data":{"entries":[{"rcsb_id":"7VDO","polymer_entities":[{"rcsb_polymer_entity_container_identifiers":{"asym_ids":["A","B","C","D"],"auth_asym_ids":["A","B","C","D"]}}]}]}}'
+    headers:
+      alt-svc:
+      - h3=":443";ma=60;
+      content-encoding:
+      - gzip
+      content-type:
+      - application/json
+      date:
+      - Fri, 18 Dec 2026 10:39:48 GMT
+      strict-transport-security:
+      - max-age=16000000; includeSubDomains; preload;
+      transfer-encoding:
+      - chunked
+      vary:
+      - origin,access-control-request-method,access-control-request-headers,accept-encoding
+    status:
+      code: 200
+      message: OK
+version: 1
