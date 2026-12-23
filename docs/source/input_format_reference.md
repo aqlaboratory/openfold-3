@@ -163,7 +163,8 @@ MSA usage toggles (`use_msas`, `use_main_msas`, `use_paired_msas`) are set at th
 - `template_cif_chain_ids` *(list[str], optional, default = null)*
 
   - The label chain ID to use from each corresponding CIF file in `template_cif_paths` (explicit mode): the named chains are used in the given order, with no score threshold.
-  - Must have the same length as `template_cif_paths`, name a chain for every file (`null` entries are an error), and be given for at most 4 files.
+  - Must have the same length as `template_cif_paths` and name a chain for every file (`null` entries are an error).
+  - The first `n_templates` (4) named chains are used; raise `template.n_templates` to use more.
   - Example: `["A", "C", "B"]` - uses chain A from the first CIF, chain C from the second and chain B from the third.
   - A named chain that is not a protein chain of its file, or has no residue aligning to the query, is an error when the inputs are prepared.
 

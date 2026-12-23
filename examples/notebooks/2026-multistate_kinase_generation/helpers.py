@@ -33,8 +33,9 @@ import re
 
 STANDARD_AA = "ACDEFGHIKLMNPQRSTVWY"
 
-# OpenFold3 takes at most 4 template CIF files when each is given with its chain
-# ID (explicit CIF-direct mode); the notebook always uses that mode.
+# OpenFold3 features its `n_templates` best templates (4 by default), so the
+# notebook offers at most four; each is given with its chain ID (explicit
+# CIF-direct mode), which the notebook always uses.
 MAX_TEMPLATE_CIFS = 4
 
 # PDB-style template id, e.g. "1BLX_A" -> (entry="1BLX", chain="A").

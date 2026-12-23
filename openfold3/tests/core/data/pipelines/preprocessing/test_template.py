@@ -64,11 +64,6 @@ def _chain(**fields) -> Chain:
             "null entries are not allowed",
             id="mixed_chain_ids",
         ),
-        pytest.param(
-            dict(template_cif_paths=["{cif}"] * 5, template_cif_chain_ids=["A"] * 5),
-            "at most 4",
-            id="more_than_4_named",
-        ),
     ],
 )
 def test_chain_template_inputs_invalid(tmp_path, fields, match):
@@ -85,10 +80,15 @@ def test_chain_template_inputs_invalid(tmp_path, fields, match):
         _chain(**{k: fill(v) for k, v in fields.items()})
 
 
-def test_chain_more_than_4_unnamed_cifs_valid(tmp_path):
+@pytest.mark.parametrize("named", [False, True], ids=["unnamed", "named"])
+def test_chain_takes_any_number_of_template_cifs(tmp_path, named):
     cif = tmp_path / "t.cif"
     cif.touch()
-    assert len(_chain(template_cif_paths=[cif] * 6).template_cif_paths) == 6
+    chain = _chain(
+        template_cif_paths=[cif] * 6,
+        **(dict(template_cif_chain_ids=["A"] * 6) if named else {}),
+    )
+    assert len(chain.template_cif_paths) == 6
 
 
 @pytest.mark.parametrize("value", [None, ["1abc_A"]])

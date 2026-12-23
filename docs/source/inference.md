@@ -459,7 +459,7 @@ In your query JSON, specify `template_cif_paths` instead of `template_alignment_
 }
 ```
 
-Optionally, use `template_cif_chain_ids` (explicit mode) to name the chain of every CIF file, by its label chain ID: the named chains are used in the given order, with no score threshold, and at most 4 files can be given this way. The two modes cannot be mixed, so the list must not contain `null`.
+Optionally, use `template_cif_chain_ids` (explicit mode) to name the chain of every CIF file, by its label chain ID: the named chains are used in the given order, with no score threshold, and the first `n_templates` (4) of them are used. To use more than four, raise `dataset_config_kwargs.template.n_templates` in your `runner.yml`. The two modes cannot be mixed, so the list must not contain `null`.
 
 **Configuration:**
 
