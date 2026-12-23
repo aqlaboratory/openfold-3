@@ -22,6 +22,7 @@ Defines overall experiment parameters, including execution mode and seed configu
 **Pydantic Model**: [`InferenceExperimentSettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/entry_points/validator.py#L247)
 
 **All Options**:
+
 - `mode` *(ValidModeType)*: Experiment mode - `predict` or `train` (default: `predict`)
 - `output_dir` *(Path)*: Directory where outputs will be written (default: `./`)
 - `log_dir` *(Path | None)*: Directory for logs (default: `null`)
@@ -30,9 +31,10 @@ Defines overall experiment parameters, including execution mode and seed configu
 - `num_seeds` *(int | None)*: Number of seeds to generate from the starting seed in `seeds`. Only valid when `seeds` is a single seed (default: `null`)
 - `use_msa_server` *(bool)*: Whether to use ColabFold MSA server (default: `true`)
 - `use_templates` *(bool)*: Whether to use template structures (default: `true`)
-- `skip_existing` *(bool)*: Skip results that already exist (default: `false`)
+- `skip_existing` *(bool)*: Skip `(query, seed)` pairs whose structures already exist for all diffusion samples (default: `false`). See {ref}`Resume an interrupted run <resume-interrupted-run>`.
 
 **Example**:
+
 ```yaml
 experiment_settings:
   mode: predict
@@ -41,7 +43,7 @@ experiment_settings:
   use_msa_server: true
 ```
 
----
+______________________________________________________________________
 
 ### 3.2. PyTorch Lightning Trainer Args (`pl_trainer_args`)
 
@@ -52,6 +54,7 @@ Configures the PyTorch Lightning trainer for distributed training and multi-GPU 
 Any [`pl.Trainer` argument](https://lightning.ai/docs/pytorch/stable/common/trainer.html#trainer-class-api) can be set here and is passed through to `pl.Trainer`. The options below are the ones OpenFold3 adds, uses itself, or gives a different default from Lightning's. OpenFold3 sets `default_root_dir` (to `experiment_settings.output_dir`), `strategy`, `callbacks` and `logger` itself, so setting them here is an error. `profiler` cannot be set here when the top-level `profiler.enabled` is `true`.
 
 **OpenFold3 Defaults and Options**:
+
 - `max_epochs` *(int)*: Maximum number of training epochs (default: `1000` always, even when `max_steps` is set)
 - `accelerator` *(str)*: Device type - `gpu` or `cpu` (default: `gpu`)
 - `precision` *(int | str)*: Numerical precision - `32-true`, `16-mixed`, etc. (default: `32-true`)
@@ -73,6 +76,7 @@ Any [`pl.Trainer` argument](https://lightning.ai/docs/pytorch/stable/common/trai
   - **More**: Lightning's [cluster environments](https://github.com/Lightning-AI/pytorch-lightning/blob/2.6.5/docs/source-pytorch/extensions/plugins.rst#cluster-environments) and [SLURM guide](https://github.com/Lightning-AI/pytorch-lightning/blob/2.6.5/docs/source-pytorch/clouds/cluster_advanced.rst#run-on-a-slurm-managed-cluster).
 
 **Example**:
+
 ```yaml
 pl_trainer_args:
   devices: 4
@@ -80,7 +84,7 @@ pl_trainer_args:
   precision: 16-mixed
 ```
 
----
+______________________________________________________________________
 
 ### 3.3. Model Update (`model_update`)
 
@@ -89,6 +93,7 @@ Specifies model presets and custom architecture modifications.
 **Pydantic Model**: [`InferenceModelUpdate`/`TrainingModelUpdate`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/project_entry.py), subclasses of `ModelUpdate` with the mode's default presets
 
 **All Options**:
+
 - `presets` *(list[str])*: List of model presets to apply (default: `[predict]` for inference, `[train]` for training). A `model_update` that leaves out `presets` keeps the default list; one that gives `presets` replaces it, so list `predict` (or `train`) along with any other presets
   - `predict`: Inference configuration (required for inference)
   - `low_mem`: Low memory mode for large structures
@@ -100,6 +105,7 @@ Specifies model presets and custom architecture modifications.
   The atom-pair term is always cached and has no flag.
 
 **Example**:
+
 ```yaml
 model_update:
   presets:
@@ -112,13 +118,14 @@ model_update:
           cache_pair_bias: false
 ```
 
----
+______________________________________________________________________
 
 ### 3.4. Checkpoint and Cache Paths
 
 **Pydantic Model**: Fields on [`InferenceExperimentConfig`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/entry_points/validator.py#L347)
 
 **All Options**:
+
 - `inference_ckpt_name` *(str | None)*: Name of the model checkpoint to use.
   - Must be a key in [`OPENFOLD_MODEL_CHECKPOINT_REGISTRY`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/entry_points/parameters.py#L29)
   - Default: `openbind-2025-06-30-174k`
@@ -130,7 +137,7 @@ model_update:
   - Default: `$OPENFOLD_CACHE` or `$HOME/.openfold3/`
 - `user_default_runner_yaml_path` *(Path | None)*: Path to the automatically loaded user-default `runner.yml`. Recorded in `experiment_config.json` for run traceability.
 
----
+______________________________________________________________________
 
 ### 3.5. Data Module Args (`data_module_args`)
 
@@ -139,6 +146,7 @@ Configures data loading and processing.
 **Pydantic Model**: [`DataModuleArgs`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/entry_points/validator.py#L110)
 
 **All Options**:
+
 - `batch_size` *(int)*: Batch size (default: `1`)
 - `data_seed` *(int | None)*: Random seed for data processing (default: `42`)
 - `num_workers` *(int)*: Number of data loading workers (default: `10`)
@@ -146,18 +154,21 @@ Configures data loading and processing.
 - `epoch_len` *(int)*: Length of training epoch (default: `4`)
 
 **Example**:
+
 ```yaml
 data_module_args:
   batch_size: 1
   num_workers: 8
 ```
 
----
+______________________________________________________________________
+
 ### 3.6 Checkpoint Configuration (`checkpoint_config`)
 
 Configures Checkpoint writing settings, which are passed to [pl.ModelCheckpoint callback](https://lightning.ai/docs/pytorch/stable/api/lightning.pytorch.callbacks.ModelCheckpoint.html).
 
----
+______________________________________________________________________
+
 ### 3.7. Dataset Config Kwargs (`dataset_config_kwargs`)
 
 Configures MSA, template, and pocket sampling feature generation.
@@ -165,6 +176,7 @@ Configures MSA, template, and pocket sampling feature generation.
 **Pydantic Model**: [`InferenceDatasetConfigKwargs`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_configs.py#L270)
 
 **All Options**:
+
 - `ccd_file_path` *(FilePath | None)*: Path to a CCD SQLite, built from a `components.cif` with [`build_ccd_sqlite.py`](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/build_ccd_sqlite.py), used by template processing (default: `null`, which uses Biotite's bundled CCD). A `components.cif` path is an error naming the build command. This does not replace Biotite's preprocessed BinaryCIF source for query molecule construction.
 - `msa` *(InferenceMSASettings)*: MSA processing settings (see below)
 - `template` *(InferenceTemplateSettings)*: Template processing settings (see below)
@@ -177,6 +189,7 @@ Controls how MSAs are parsed and processed into features.
 **Pydantic Model**: [`InferenceMSASettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py), a subclass of `MSASettings` with the inference defaults
 
 **All Options**:
+
 - `max_rows_paired` *(int)*: Maximum rows for paired MSAs (default: `8191`)
 - `max_rows` *(int)*: Maximum total MSA rows (default: `16384`)
 - `subsample_with_bands` *(bool)*: Use MMSeqs2-style subsampling (default: `false`, not currently supported)
@@ -190,6 +203,7 @@ Controls how MSAs are parsed and processed into features.
 - `paired_msa_order` *(list)*: Order to vertically concatenrate pre-paired MSAs (default: `["colabfold_paired"]`)
 
 **Example**:
+
 ```yaml
 dataset_config_kwargs:
   msa:
@@ -199,6 +213,7 @@ dataset_config_kwargs:
 ```
 
 (full-ref-template-settings)=
+
 #### 3.7.2. Template Settings (`template`)
 
 Controls which template hits are selected for each chain and how many of them are featurized. The same section configures inference (`dataset_config_kwargs.template`) and each training dataset (`dataset_configs.<split>.<name>.config.template`). A partial section keeps every default it does not name, so `template: {filter: {min_hit_length: 8}}` changes only that one: each dataset declares its own `TemplateSettings` subclass, and pydantic builds a partial section from the declared field type's defaults.
@@ -206,6 +221,7 @@ Controls which template hits are selected for each chain and how many of them ar
 **Pydantic Model**: [`InferenceTemplateSettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py), a subclass of `TemplateSettings` with the inference defaults. Each training dataset has one of its own: `WeightedPDBTemplateSettings`, `ProteinMonomerTemplateSettings`, `DisorderedPDBTemplateSettings` and `ValidationTemplateSettings`.
 
 **All Options**:
+
 - `n_templates` *(int)*: Number of template slots per chain (default: `4`)
 - `take_top_k` *(bool)*: Use the first `n_templates` selected templates instead of a random draw (default: `false`; see the per-dataset defaults below)
 - `min_n_tokens_per_chain` *(int)*: Minimum number of tokens a chain has to have in the crop for it to get template features (default: `5`)
@@ -222,18 +238,19 @@ Controls which template hits are selected for each chain and how many of them ar
 
 The release date cutoff of a query is the earlier of `max_release_date` and the query's release date minus `min_release_date_diff_days`; either part can be unset. Defaults per dataset:
 
-| Dataset | `take_top_k` | Release date cutoff |
-|---|---|---|
-| `WeightedPDBDataset` | `false` | 60 days before the query structure (`min_release_date_diff_days: 60`) |
-| `DisorderedPDBDataset` | `false` | 60 days before the query structure (`min_release_date_diff_days: 60`) |
-| `ValidationPDBDataset` | `true` | `max_release_date: 2021-09-30` |
-| `ProteinMonomerDataset` | `false` | `max_release_date: 2018-04-30` |
-| `RNAMonomerDataset` | – | no templates |
-| Inference (`dataset_config_kwargs.template`) | `true` | none; set `max_release_date` (e.g. `2021-09-30`) for benchmarking |
+| Dataset                                      | `take_top_k` | Release date cutoff                                                   |
+| -------------------------------------------- | ------------ | --------------------------------------------------------------------- |
+| `WeightedPDBDataset`                         | `false`      | 60 days before the query structure (`min_release_date_diff_days: 60`) |
+| `DisorderedPDBDataset`                       | `false`      | 60 days before the query structure (`min_release_date_diff_days: 60`) |
+| `ValidationPDBDataset`                       | `true`       | `max_release_date: 2021-09-30`                                        |
+| `ProteinMonomerDataset`                      | `false`      | `max_release_date: 2018-04-30`                                        |
+| `RNAMonomerDataset`                          | –            | no templates                                                          |
+| Inference (`dataset_config_kwargs.template`) | `true`       | none; set `max_release_date` (e.g. `2021-09-30`) for benchmarking     |
 
 At inference `min_release_date_diff_days` must stay unset, and `template.cache.template_chain_cache_max_bytes` defaults to `536870912` (512 MiB per dataloader worker).
 
 **Example**:
+
 ```yaml
 dataset_config_kwargs:
   template:
@@ -245,6 +262,7 @@ dataset_config_kwargs:
 ```
 
 (full-ref-pocket-sampling-settings)=
+
 #### 3.7.3 Pocket Sampling Settings (`pocket_sampling`)
 
 Controls pocket-guided ligand proposal sampling and refinement. These settings only take effect when a query supplies a `pocket_constraint`; the presence of that constraint enables proposal sampling by default.
@@ -252,6 +270,7 @@ Controls pocket-guided ligand proposal sampling and refinement. These settings o
 **Pydantic Model**: [`PocketSamplingSettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/core/config/pocket_sampling_config.py#L28)
 
 **All Options**:
+
 - `enabled` *(bool)*: Whether pocket-guided proposal sampling runs when a query provides a `pocket_constraint`; useful for ablations without changing the input JSON (default: `true`)
 - `num_parents` *(int)*: Number of de-novo rollout parents to seed refinement from, capped by `no_rollout_samples` at runtime (default: `16`, minimum: `1`)
 - `candidates` *(int)*: Number of random rigid ligand proposals to rank before diversity filtering (default: `1024`, minimum: `1`)
@@ -267,6 +286,7 @@ Controls pocket-guided ligand proposal sampling and refinement. These settings o
 - `rdkit_conformer_max_iters` *(int)*: Maximum number of force-field optimization iterations per RDKit conformer (default: `200`, minimum: `1`)
 
 **Example**:
+
 ```yaml
 dataset_config_kwargs:
   pocket_sampling:
@@ -276,7 +296,7 @@ dataset_config_kwargs:
     noise_frac: 0.75
 ```
 
----
+______________________________________________________________________
 
 ### 3.8. Output Writer Settings (`output_writer_settings`)
 
@@ -285,6 +305,7 @@ Configures the format of output files.
 **Pydantic Model**: [`OutputWritingSettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/entry_points/validator.py#L141)
 
 **All Options**:
+
 - `structure_format` *(Literal["pdb", "cif", "cif.gz"])*: Output format (default: `cif`)
 - `full_confidence_output_format` *(Literal["json", "npz"])*: Confidence output format (default: `json`)
 - `full_confidence_output_dtype` *(Literal["float32", "float16"])*: Data type for confidence scores when using npz format (default: `float16`)
@@ -293,13 +314,14 @@ Configures the format of output files.
 - `write_full_confidence_scores` *(bool)*: Write full confidence scores, e.g. PAE, PDE, PLDDT (default: `true`)
 
 **Example**:
+
 ```yaml
 output_writer_settings:
   structure_format: pdb
   full_confidence_output_format: json
 ```
 
----
+______________________________________________________________________
 
 ### 3.9. MSA Computation Settings (`msa_computation_settings`)
 
@@ -308,6 +330,7 @@ Configures the ColabFold MSA server integration.
 **Pydantic Model**: [`MsaComputationSettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/core/data/tools/colabfold_msa_server.py)
 
 **All Options**:
+
 - `msa_file_format` *(Literal["npz", "a3m"])*: Format for saved MSAs (default: `npz`)
 - `server_user_agent` *(str)*: User agent string (default: `openfold`)
 - `server_url` *(Url)*: ColabFold server URL (default: `https://api.colabfold.com`)
@@ -321,6 +344,7 @@ Configures the ColabFold MSA server integration.
 When temporary MSA work is needed, each command uses a unique workspace under its output directory. The workspace is removed after normal completion or a handled error.
 
 **Example**:
+
 ```yaml
 msa_computation_settings:
   msa_file_format: npz
@@ -328,7 +352,7 @@ msa_computation_settings:
   save_colabfold_outputs: false
 ```
 
----
+______________________________________________________________________
 
 ### 3.10. Template Preprocessor Settings (`template_preprocessor_settings`)
 
@@ -337,6 +361,7 @@ Configures how the template inputs of an inference run are prepared before predi
 **Pydantic Model**: [`TemplatePreprocessorSettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/core/data/pipelines/preprocessing/template.py) (class `TemplatePreprocessorSettings`)
 
 **All Options**:
+
 - `moltypes` *(list[MoleculeType])*: Molecule types to prepare templates for (default: `[0]` for protein)
 - `cif_direct_min_score` *(float)*: For `template_cif_paths` without `template_cif_chain_ids` only. Minimum sequence identity × query coverage for a template chain to be used (default: `0.1`)
 - `fetch_missing_structures` *(bool)*: Download template structures that are not available locally from RCSB; requires internet access (default: `true`)
@@ -354,6 +379,7 @@ Configures how the template inputs of an inference run are prepared before predi
 - `ccd_file_path` *(Path | None)*: CCD SQLite (default: `null`, Biotite's bundled CCD). Prefer `dataset_config_kwargs.ccd_file_path`, which is copied here.
 
 **Example**:
+
 ```yaml
 template_preprocessor_settings:
   metadata_path: /data/template_metadata/template_metadata.v1.2026-10-15.sqlite
@@ -365,26 +391,28 @@ template_preprocessor_settings:
 Explicit template paths override these inference defaults.
 
 (full-ref-removed-template-options)=
+
 #### 3.10.1. Removed Options
 
 Templates are selected from the raw template alignments when the inputs are prepared and when samples are loaded, so the options of the removed template cache pipeline are gone. A removed option in `template_preprocessor_settings` is an error, whatever its value (`null` and the values of older reference configs included). The error lists every removed key it found and where its setting lives now; delete the keys to load the config.
 
-| Removed option | Where the setting is now |
-|---|---|
-| `max_seq_id` | removed; `template.filter.max_subsequence_ratio` (there is no identity cap) |
-| `min_align` | removed; `template.filter.min_align_ratio` |
-| `min_len` | removed; `template.filter.min_hit_length` |
-| `min_f_resolved` | removed; `template.filter.min_resolved_fraction` (default `0.1`; it measures the aligned template residues, where the removed option measured whole-chain backbone resolution) |
-| `max_templates` | removed; `template.max_hits` (default `20`) |
-| `min_release_date_diff` | removed; `template.min_release_date_diff_days` (training datasets only) |
-| `max_release_date` | removed; `template.max_release_date`, at inference `dataset_config_kwargs.template.max_release_date` (default: no cutoff) |
-| `mode`, `max_sequences_parse`, `create_precache`, `precache_directory`, `cache_directory`, `template_alignment_directory`, `alignment_representatives_fasta`, `create_logs`, `log_directory` | removed, no replacement |
+| Removed option                                                                                                                                                                               | Where the setting is now                                                                                                                                                       |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `max_seq_id`                                                                                                                                                                                 | removed; `template.filter.max_subsequence_ratio` (there is no identity cap)                                                                                                    |
+| `min_align`                                                                                                                                                                                  | removed; `template.filter.min_align_ratio`                                                                                                                                     |
+| `min_len`                                                                                                                                                                                    | removed; `template.filter.min_hit_length`                                                                                                                                      |
+| `min_f_resolved`                                                                                                                                                                             | removed; `template.filter.min_resolved_fraction` (default `0.1`; it measures the aligned template residues, where the removed option measured whole-chain backbone resolution) |
+| `max_templates`                                                                                                                                                                              | removed; `template.max_hits` (default `20`)                                                                                                                                    |
+| `min_release_date_diff`                                                                                                                                                                      | removed; `template.min_release_date_diff_days` (training datasets only)                                                                                                        |
+| `max_release_date`                                                                                                                                                                           | removed; `template.max_release_date`, at inference `dataset_config_kwargs.template.max_release_date` (default: no cutoff)                                                      |
+| `mode`, `max_sequences_parse`, `create_precache`, `precache_directory`, `cache_directory`, `template_alignment_directory`, `alignment_representatives_fasta`, `create_logs`, `log_directory` | removed, no replacement                                                                                                                                                        |
 
 The template alignment preprocessing scripts (`preprocess_template_alignments_new_of3.py` and the precache script) were removed with them.
 
----
+______________________________________________________________________
 
 (full-ref-training-dataset-paths)=
+
 ### 3.11. Training Dataset Paths (`dataset_paths`)
 
 Training configs give the files of each dataset under `dataset_paths.<name>`, one entry per dataset in `dataset_configs`.
@@ -392,6 +420,7 @@ Training configs give the files of each dataset under `dataset_paths.<name>`, on
 **Pydantic Model**: [`TrainingDatasetPaths`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_configs.py) (class `TrainingDatasetPaths`)
 
 **Template Options** (the other fields point to the dataset cache, alignments, structures and reference molecules; see {doc}`training <training>`):
+
 - `template_alignment_db_path` *(FilePath | None)*: PDB alignment store, a SQLite file with the template alignments of all alignment representatives, built by `convert_template_alignments.py`. For PDB datasets (default: `null`)
 - `template_alignment_directory` *(DirectoryPath | None)*: Directory of raw template alignments, one `<alignment_representative_id>/<file name>` per representative, where the file name is the first of `hmm_output.sto.zst`, `hmm_output.sto`, `hmm_output.a3m.zst` and `hmm_output.a3m` that exists. For monomer datasets; set this or `template_alignment_db_path`, not both (default: `null`)
 - `template_metadata_path` *(FilePath | None)*: Template metadata index built by `build_template_metadata.py` (default: `null`)
@@ -404,6 +433,7 @@ Training configs give the files of each dataset under `dataset_paths.<name>`, on
 A dataset uses templates if an alignment source, `template_metadata_path` and one of the two structure directories are all set. With none of them set, it trains without templates and a warning says so; a partial set is an error. All datasets of a run that use templates must read their structures the same way: either all from structure arrays, where a hit whose chain has no array is skipped and the next hit takes its place, or all from mmCIF files. The metadata index and the alignment store are checked when the dataset is built: a file of another version, or an index built with another one-letter table than the CCD SQLite, is an error asking for a rebuild.
 
 **Example**:
+
 ```yaml
 dataset_paths:
   weighted-pdb:
@@ -416,14 +446,14 @@ dataset_paths:
     ccd_file: null
 ```
 
----
+______________________________________________________________________
 
 ## 4. Default Values Reference
 
 For the complete list of default values, see the Pydantic model classes in:
+
 - [`openfold3/entry_points/validator.py`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/entry_points/validator.py) - Main configuration classes
 - [`openfold3/projects/of3_all_atom/config/dataset_config_components.py`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py) - MSA and template settings
 - [`openfold3/core/data/tools/colabfold_msa_server.py`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/core/data/tools/colabfold_msa_server.py) - MSA server settings
 - [`openfold3/core/data/pipelines/preprocessing/template.py`](http://github.com/aqlaboratory/openfold-3/blob/main/openfold3/core/data/pipelines/preprocessing/template.py) - Template preprocessing settings
 - [`openfold3/core/config/pocket_sampling_config.py`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/core/config/pocket_sampling_config.py) - Pocket sampling settings
-

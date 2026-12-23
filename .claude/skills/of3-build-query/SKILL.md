@@ -9,14 +9,14 @@ description: "Build an OpenFold3 (OF3) query.json input file from protein/RNA/DN
 
 `docs/source/input_format_reference.md` is the authoritative schema — **read it before writing any `query.json`** rather than working from memory. It is the single source of truth for every field; this skill does not restate it.
 
-| What you need | Where |
-|---|---|
-| Top-level `queries` structure, batching, output naming | §1–2 |
-| Chain fields per molecule type (protein / RNA / DNA / ligand), incl. `non_canonical_residues`, MSA and template path fields | §3 (§3.1 protein, §3.2 RNA, §3.3 DNA, §3.4 ligand) |
-| `pocket_constraint` schema + full worked example | §4 |
-| Complete multi-chain example JSON + links to runnable examples | §5 |
-| How the query feeds into a run, MSA/template modes | `docs/source/inference.md` §3.1–3.3 |
-| Precomputed MSA / template path conventions | `docs/source/precomputed_msa_how_to.md`, `docs/source/template_how_to.md` |
+| What you need                                                                                                               | Where                                                                     |
+| --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Top-level `queries` structure, batching, output naming                                                                      | §1–2                                                                      |
+| Chain fields per molecule type (protein / RNA / DNA / ligand), incl. `non_canonical_residues`, MSA and template path fields | §3 (§3.1 protein, §3.2 RNA, §3.3 DNA, §3.4 ligand)                        |
+| `pocket_constraint` schema + full worked example                                                                            | §4                                                                        |
+| Complete multi-chain example JSON + links to runnable examples                                                              | §5                                                                        |
+| How the query feeds into a run, MSA/template modes                                                                          | `docs/source/inference.md` §3.1–3.3                                       |
+| Precomputed MSA / template path conventions                                                                                 | `docs/source/precomputed_msa_how_to.md`, `docs/source/template_how_to.md` |
 
 Runnable starting points: `examples/example_inference_inputs/*.json` (monomer, homomer, multimer, protein-ligand, pocket-constrained, multi-query) — copying and editing the closest one is usually faster and safer than writing from scratch.
 
@@ -49,6 +49,7 @@ json.dump(query, open('query.json', 'w'), indent=2)
 ```
 
 What it does:
+
 - Classifies each author chain as protein/dna/rna using biotite's CCD-based amino-acid/nucleotide detection (recognizes modified residues like MSE or 5-iodouridine as polymer residues, not ligands) and builds the 1-letter `sequence`, recording anything outside the canonical alphabet under `non_canonical_residues`.
 - Splits out hetero groups (ligands) by their own structural identity — even when a ligand shares the polymer's author chain letter in the raw CIF (common in PDB files) — rather than merging them into the polymer sequence.
 - **Drops common crystallization aids, buffer/cryoprotectant molecules, and monoatomic ions by default** (AlphaFold3 SI Tables 9–10 + the ion list — the same exclusion set OF3 uses for training data curation), since these are usually not the ligand of interest. Check `result.warnings` — **read this list**; if something biologically relevant got excluded (e.g. a catalytic Zn²⁺/Mg²⁺, or a cofactor), either pass `keep_excluded=True` or add that one ligand back into the JSON by hand.
@@ -72,6 +73,7 @@ for name, q in qs.queries.items():
     print(name, [(c.chain_ids, c.molecule_type.name) for c in q.chains])
 "
 ```
+
 This raises a clear `ValidationError` on most structural mistakes. Note it does *not* currently enforce "protein/dna/rna needs a sequence" or "ligand needs smiles or ccd_codes" (open TODO in the schema) — double-check those two by eye.
 
 Next step: run the query with the `of3-predict` skill.

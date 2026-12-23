@@ -54,21 +54,21 @@ says: residues 50 to 62 of the full sequence of chain `B` (an **author** chain I
 
 Each row is rejected for the first check it fails, in this order. The checks are grouped in stages, cheapest first, and a row is only taken as far as needed:
 
-| Stage | Reject reason | Rejected when | Setting |
-|---|---|---|---|
-| row | `malformed_row` | the alignment reader flagged the row | |
-| row | `bad_description` | the name is not `<pdb>_<chain>/<start>-<end>`, or there is no `length:` token | |
-| row | `non_protein` | the `mol:` tag is not `protein` (rows without one are kept) | |
-| row | `length_mismatch` | the row's residue count is not `end - start + 1` | |
-| row | `too_short` | the hit has fewer residues than the minimum | `filter.min_hit_length` (10) |
-| row | `subsequence` | the hit's residues are an exact substring of the query covering more than a fraction of it | `filter.max_subsequence_ratio` (0.95) |
-| metadata | `no_metadata` | the metadata index has no record of the chain | |
-| metadata | `no_structure` | the record's structure cannot be loaded here | |
-| (date) | | the chain was released after the cutoff: skipped, not rejected | `max_release_date`, `min_release_date_diff_days` |
-| mapping | `mapping_error` | the hit cannot be mapped onto the structure's sequence | |
-| mapping | `not_valid` | no mapped template residue is resolved, or fewer than a fraction are | `filter.min_resolved_fraction` (0.10) |
-| mapping | `low_coverage` | the hit maps at most a fraction of the query residues | `filter.min_align_ratio` (0.1) |
-| any | `row_error` | an unexpected error while evaluating the row (logged once per alignment) | |
+| Stage    | Reject reason     | Rejected when                                                                              | Setting                                          |
+| -------- | ----------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------ |
+| row      | `malformed_row`   | the alignment reader flagged the row                                                       |                                                  |
+| row      | `bad_description` | the name is not `<pdb>_<chain>/<start>-<end>`, or there is no `length:` token              |                                                  |
+| row      | `non_protein`     | the `mol:` tag is not `protein` (rows without one are kept)                                |                                                  |
+| row      | `length_mismatch` | the row's residue count is not `end - start + 1`                                           |                                                  |
+| row      | `too_short`       | the hit has fewer residues than the minimum                                                | `filter.min_hit_length` (10)                     |
+| row      | `subsequence`     | the hit's residues are an exact substring of the query covering more than a fraction of it | `filter.max_subsequence_ratio` (0.95)            |
+| metadata | `no_metadata`     | the metadata index has no record of the chain                                              |                                                  |
+| metadata | `no_structure`    | the record's structure cannot be loaded here                                               |                                                  |
+| (date)   |                   | the chain was released after the cutoff: skipped, not rejected                             | `max_release_date`, `min_release_date_diff_days` |
+| mapping  | `mapping_error`   | the hit cannot be mapped onto the structure's sequence                                     |                                                  |
+| mapping  | `not_valid`       | no mapped template residue is resolved, or fewer than a fraction are                       | `filter.min_resolved_fraction` (0.10)            |
+| mapping  | `low_coverage`    | the hit maps at most a fraction of the query residues                                      | `filter.min_align_ratio` (0.1)                   |
+| any      | `row_error`       | an unexpected error while evaluating the row (logged once per alignment)                   |                                                  |
 
 Settings are under `template.` of each dataset (`dataset_config_kwargs.template` at inference); a setting set to `null` disables its check, except `min_resolved_fraction`. A bad row is only ever rejected: it never makes the whole alignment unusable.
 
@@ -131,14 +131,14 @@ Before featurization, the query chain's residues are compared with the alignment
 
 ## 6. Structure Sources in Training and at Inference
 
-| | Training | Inference |
-|---|---|---|
-| Template alignments | per alignment representative, from a store or a directory; `sto`/`a3m` only | per chain, in the query; `sto`, `a3m` or `m8` |
-| Metadata index | required, built by `build_template_metadata.py` | optional global index, plus a run-local one built during preparation |
-| Structures | one source per run: structure arrays (`template_structure_array_directory`) or a local mmCIF mirror (`template_structures_directory`) | the global index's arrays, then the run's arrays, then your `structure_directory`, then downloads |
-| Draw | random, `take_top_k: false` | first `n_templates`, `take_top_k: true` |
-| Date cutoff | per dataset, relative to the query structure | none by default |
-| Downloads | never | only during preparation, if `fetch_missing_structures` |
+|                     | Training                                                                                                                              | Inference                                                                                         |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Template alignments | per alignment representative, from a store or a directory; `sto`/`a3m` only                                                           | per chain, in the query; `sto`, `a3m` or `m8`                                                     |
+| Metadata index      | required, built by `build_template_metadata.py`                                                                                       | optional global index, plus a run-local one built during preparation                              |
+| Structures          | one source per run: structure arrays (`template_structure_array_directory`) or a local mmCIF mirror (`template_structures_directory`) | the global index's arrays, then the run's arrays, then your `structure_directory`, then downloads |
+| Draw                | random, `take_top_k: false`                                                                                                           | first `n_templates`, `take_top_k: true`                                                           |
+| Date cutoff         | per dataset, relative to the query structure                                                                                          | none by default                                                                                   |
+| Downloads           | never                                                                                                                                 | only during preparation, if `fetch_missing_structures`                                            |
 
 Training never converts `m8` hit tables: converting means realigning every hit with Kalign, which is affordable once per run at inference but not on every training sample.
 
