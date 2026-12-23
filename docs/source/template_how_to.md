@@ -99,9 +99,36 @@ query_A	1abc_A	85.7	14	2	0	1	14	50	63	1e-05	28.1
 query_A	2xyz_C	71.4	14	4	0	5	18	75	88	2e-03	22.3
 ```
 
-The chain IDs in column 2 are read as **author** chain IDs (`auth_asym_id`), as in the hit tables of the Colabfold server and the hit names of `sto` and `a3m` files; the template metadata index maps each to the label chain ID of the structure it holds. The `colabfold_template.m8` hit tables that earlier versions of OpenFold3 saved from the Colabfold server named label chain IDs instead; where an entry's label and author chain IDs differ, they now point at other chains, so query the Colabfold server again rather than reuse them.
+The chain IDs in column 2 are read as **author** chain IDs (`auth_asym_id`), as in the hit tables of the Colabfold server and the hit names of `sto` and `a3m` files; the template metadata index maps each to the label chain ID of the structure it holds. Hit tables saved by earlier versions of OpenFold3 need care, see {ref}`Reusing older M8 files <114-reusing-older-m8-files>`.
 
 Since `m8` files contain no alignments, each hit's chain sequence is taken from its structure and aligned to the query with Kalign when the inference inputs are prepared. The result is written as an alignment under `<output_directory>/template_alignments/` and used from then on; the query file and the logged query set keep the `.m8` path. With an explicitly set `output_directory`, the converted alignments are kept after the run; the default template directory, which an inference run creates for itself, is removed after the run when `cleanup_msa_dir` is `true` (see {ref}`Saving MSA outputs <34-saving-msa-outputs>`).
+
+(114-reusing-older-m8-files)=
+
+#### 1.1.4. Reusing older M8 files
+
+**Breaking change.** When earlier versions of OpenFold3 saved the template hits of the Colabfold server as `colabfold_template.m8`, they renamed the chains in column 2 from author to **label** chain IDs. These files are now read by author chain ID, like any other `m8` file. For example, the heavy chain of `1fdl` is author chain `H` and label chain `B`:
+
+```
+102	1fdl_H	1.000	218	0	0	1	218	1	218	4.740E-70	237	218M     # now
+102	1fdl_B	1.000	218	0	0	1	218	1	218	4.740E-70	237	218M     # earlier versions
+```
+
+You are affected if you pass such a file as `template_alignment_file_path`, e.g. by running again from a query file saved by an earlier version. A run that queries the Colabfold server itself, and `m8` files taken directly from Colabfold, are not affected.
+
+OpenFold3 checks for this when the inference inputs are prepared. It compares the sequence identity stated in each hit it reads with the identity to the chain of that author chain ID, and to the chain of that label chain ID. If more hits fit only the label chain ID than only the author chain ID, the run stops with an error that names the file:
+
+```
+ValueError: These .m8 template hit tables name label chain IDs, but .m8 files are read by author chain ID:
+  /path/to/colabfold_template.m8 (e.g. 1fdl_B is author chain H)
+```
+
+To fix it, query the Colabfold server again, or remove `template_alignment_file_path` from the chain to run without its templates.
+
+The check has two limits:
+
+- **Chains with the same sequence**, such as the copies in a homomer, cannot be told apart. The template is then another copy of the same protein, whose conformation may differ slightly.
+- **Gapped hits in files with 12 columns** do not hold their alignment, so only the existence of the chain ID is checked. The files saved by OpenFold3 have the alignment in column 13.
 
 ### 1.2. Template Structure File Format (Alignment-Based Mode)
 
