@@ -675,12 +675,15 @@ def extract_alignments_to_pair(
             m = rep_msa_map_per_chain.get(msa_name)
             if m is not None:
                 # exclude query from subsequent MSAs
-                # only relevant when there are multiple MSAs to pair
-                if len(msa_arrays_to_pair_i) > 0:
-                    non_query_mask = np.ones(m.msa.shape[0], dtype=bool)
-                    non_query_mask[0] = False
-                    m = m.subset(non_query_mask)
-                if len(m) > 1:
+                is_first_pairable_source = len(msa_arrays_to_pair_i) == 0
+                if not is_first_pairable_source:
+                    m = m.truncate(slice(1, None))
+                    assert m is not None
+                # The first source still includes its query row, so it needs at
+                # least 2 rows to have any real hit; later sources already had
+                # their query row stripped above, so 1 row is enough.
+                min_rows = 2 if is_first_pairable_source else 1
+                if len(m) >= min_rows:
                     msa_arrays_to_pair_i.append(m)
 
         if len(msa_arrays_to_pair_i) > 0:
@@ -1112,7 +1115,12 @@ def sort_by_row_id_product(
         block_mask = n_unpaired == n_unpaired_i
         paired_row_id_block = paired_row_ids_sample[block_mask, :]
         paired_species_id_block = paired_species_ids[block_mask, :]
-        sorting_ids = np.argsort(np.abs(np.prod(paired_row_id_block, axis=1)))
+
+        # Python integers (dtype=object) cannot overflow, unlike an int64 product,
+        # which wraps silently from 5 chains upwards. The stable sort keeps ties in
+        # input order.
+        row_id_products = np.abs(np.prod(paired_row_id_block, axis=1, dtype=object))
+        sorting_ids = np.argsort(row_id_products, kind="stable")
         paired_row_id_block_sorted = paired_row_id_block[sorting_ids, :]
         paired_species_id_block_sorted = paired_species_id_block[sorting_ids, :]
         paired_row_ids_sample[block_mask, :] = paired_row_id_block_sorted

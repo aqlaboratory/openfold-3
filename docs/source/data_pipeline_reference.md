@@ -11,16 +11,23 @@ For detailed format specifications on the metadata and training/validation datas
 ```
 
 ```{figure} ../imgs/data_pipeline_overview.png
-:class: only-light
-:alt: Data Pipeline Overview
+---
+class: only-light
+alt: Data Pipeline Overview
+---
 ```
+
 ```{figure} ../imgs/data_pipeline_overview_dark.png
-:class: only-dark
-:alt: Data Pipeline Overview
+---
+class: only-dark
+alt: Data Pipeline Overview
+---
 ```
 
 ## 1. PDB Preprocessing
+
 ### 1.1 Structure Download
+
 Structure preprocessing recursively discovers `.cif` files below the input directory. Each file must have a unique filename stem because the stem is used as its structure ID and output directory name. We provide an example download script at [scripts/download_pdb_mmcif.sh](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/download_pdb_mmcif.sh).
 
 ### 1.2 CCD Preprocessing (recommended but optional)
@@ -37,6 +44,7 @@ python scripts/data_preprocessing/preprocess_ccd_biotite.py components.cif compo
 ```
 
 ### 1.3 Structure Preprocessing
+
 The core structure preprocessing converts raw PDB mmCIF files into an efficient `.npz` format storing Biotite `AtomArray`s, as well as a JSON index of all PDB contents. It performs the following steps:
 
 - **Parsing** structures using Biotite (bioassembly expansion, bond reading, chain renumbering to numerical IDs, entity/chain/molecule type assignment)
@@ -71,6 +79,7 @@ metadata.json
 ## 2. Alignments
 
 ### 2.1 MSA Generation
+
 AlphaFold3 training requires MSA generation against several sequence databases. This is computationally demanding and should be expected to take long for larger datasets.
 
 Script: [scripts/snakemake_msa/MSA_Snakefile](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/snakemake_msa/MSA_Snakefile)
@@ -102,6 +111,7 @@ pdb_msas_completed/
 ```
 
 (msa-representatives-file)=
+
 ### 2.2 MSA Representatives File
 
 Since MSAs only need to be generated per unique sequence, we use a "representatives file" to map each MSA directory name to its query sequence. This is used downstream to associate training chains with their corresponding MSA.
@@ -137,7 +147,8 @@ alignment_cache/
 ## 3. Dataset Cache Creation
 
 ### 3.1 Training Cache
-The metadata cache generated in PDB preprocessing creates an index of the whole PDB and is subsetted to a final training cache. Following AF3, we apply lightweight filtering (e.g., resolution <= 9.0 A, release date cutoffs), cluster chains and interfaces for balanced sampling during training, and map each chain to its corresponding MSA representative.
+
+The metadata cache generated in PDB preprocessing creates an index of the whole PDB and is subsetted to a final training cache. Following AF3, we apply lightweight filtering (e.g., resolution \<= 9.0 A, release date cutoffs), cluster chains and interfaces for balanced sampling during training, and map each chain to its corresponding MSA representative.
 
 Script: [scripts/data_preprocessing/create_pdb-weighted_training_dataset_cache.py](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/create_pdb-weighted_training_dataset_cache.py)
 
@@ -152,13 +163,15 @@ Clustering follows AF3 SI §2.5.3:
 Output: **training_cache.json\***
 
 ### 3.2 Validation Cache
-Similarly, we create a validation set with additional homology filtering against the training set, following AF3 SI §5.8. This applies stricter filtering (resolution <= 4.5 A, token limits) and labels each chain/interface with homology and metric eligibility information. Requires the training cache as input.
+
+Similarly, we create a validation set with additional homology filtering against the training set, following AF3 SI §5.8. This applies stricter filtering (resolution \<= 4.5 A, token limits) and labels each chain/interface with homology and metric eligibility information. Requires the training cache as input.
 
 Script: [scripts/data_preprocessing/create_pdb_validation_dataset_cache.py](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/create_pdb_validation_dataset_cache.py)
 
 Output: **validation_cache.json\***
 
 ## 4. Templates
+
 ### 4.1 Template Structure Preprocessing
 
 We preparse the raw potential template structures (typically the full PDB) into npz files for efficient DataLoader access.
@@ -170,27 +183,68 @@ Output: individual **NPZ files\*** for each chain in the template pool:
 ```
 template_structure_arrays/
 ├── 101m
-│   └── 101m_A.npz
-│   └── 101m_B.npz
-│   └── 101m_C.npz
+│   ├── 101m_A.npz
+│   ├── 101m_B.npz
+│   ├── 101m_C.npz
+│   └── chain_id_to_moltype.npz
 ├── 102l
-│   └── 102l_A.npz
+│   ├── 102l_A.npz
+│   └── chain_id_to_moltype.npz
 ├── ...
 ```
 
+Every chain of the requested molecule types is written, whether or not it is ever a template hit, so the directory can be reused for any dataset. `chain_id_to_moltype.npz` maps each written chain to its molecule type; template precache creation reads it and skips entries without one, so keep it with the arrays.
+
 ### 4.2 Template Cache
+
 As the final step, template alignments are preprocessed per dataset (training and validation separately). This creates NPZ files storing template ranks, release dates, and residue-token correspondences, and adds the list of template IDs to the respective dataset cache.
 
 Script: [scripts/data_preprocessing/preprocess_template_alignments_new_of3.py](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/preprocess_template_alignments_new_of3.py)
 
-Output: **template_cache/\*** directory and updated **training_cache.json\*** (with template IDs added):
+Inputs:
+
+- The dataset cache from step 3 (`training_cache.json` or the validation cache).
+- Template alignments: one `<rep_id>/colabfold_template.m8` per alignment representative, where `<rep_id>` is the chain's `alignment_representative_id` in the dataset cache. Template IDs must use label chain IDs (`<pdb_id>_<label_asym_id>`). ColabFold names its hits by author chain ID, which `align-msa-server` remaps to label chain IDs when it writes this layout.
+- The representatives FASTA, in the format of the {ref}`MSA representatives file <msa-representatives-file>`.
+- The template structures, and optionally the structure arrays from step 4.1.
+
+Example:
 
 ```
-template_cache/
-├── 102l_A.npz
-├── 103l_A.npz
-├── 104l_A.npz
-├── ...
+python scripts/data_preprocessing/preprocess_template_alignments_new_of3.py \
+    --input_set_path training_cache.json \
+    --output_directory train_template_data \
+    --input_set_type train \
+    --runner_yaml template_preprocessing.yml
 ```
 
-The resulting `training_cache.json` is the final input to the training script.
+with `template_preprocessing.yml`:
+
+```
+template_preprocessor_settings:
+  structure_directory: <path/to/template/structures>
+  structure_array_directory: <path/to/template_structure_arrays>
+  template_alignment_directory: <path/to/template_alignments>
+  alignment_representatives_fasta: <path/to/MSA_representatives.fasta>
+  min_release_date_diff: 60
+  fetch_missing_structures: false
+  preparse_structures: true
+  n_processes: 16
+```
+
+`structure_array_directory` points at the arrays from step 4.1; with `preparse_structures: true`, any hit structures missing from it are preparsed into it. Without it, structure arrays are written to `<output_directory>/template_structure_arrays`. Template release dates are filtered per structure: a template must be released at least `min_release_date_diff` days before the structure it is used for.
+
+Output: everything goes to `--output_directory`; `output_directory`, `cache_directory` and `log_directory` in the YAML are ignored.
+
+```
+train_template_data/
+├── training_cache.json                   # input dataset cache, with template IDs added
+├── template_preprocessor_settings.json   # settings used for this run
+├── template_cache/
+│   ├── 102l_A.npz
+│   ├── 103l_A.npz
+│   ├── ...
+└── template_structure_arrays/            # unless structure_array_directory is given
+```
+
+The updated `training_cache.json` is the final input to the training script; set the dataset's `template_cache_directory` to `train_template_data/template_cache` and `template_structure_array_directory` to the structure arrays (see {doc}`training <training>`). Representatives without a template alignment get no templates, and are listed in a warning; if none of the dataset cache's representatives has one, the script fails, since the alignments do not belong to the dataset cache.

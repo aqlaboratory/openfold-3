@@ -28,12 +28,17 @@ import ml_collections as mlc
 import pytorch_lightning as pl
 import torch
 import wandb
+from lightning_fabric.plugins.environments.cluster_environment import (
+    ClusterEnvironment,
+)
+from lightning_fabric.plugins.environments.lightning import LightningEnvironment
+from lightning_fabric.plugins.environments.mpi import MPIEnvironment
+from lightning_fabric.plugins.environments.slurm import SLURMEnvironment
 from lightning_fabric.utilities.rank_zero import _get_rank
 from pydantic import BaseModel
 from pytorch_lightning.callbacks.lr_monitor import LearningRateMonitor
 from pytorch_lightning.callbacks.model_checkpoint import ModelCheckpoint
 from pytorch_lightning.loggers import WandbLogger
-from pytorch_lightning.plugins.environments import MPIEnvironment
 from pytorch_lightning.profilers import PyTorchProfiler
 from pytorch_lightning.strategies import DDPStrategy, DeepSpeedStrategy
 
@@ -58,10 +63,10 @@ from openfold3.core.utils.checkpoint_loading_utils import (
 from openfold3.core.utils.precision_utils import OF3DeepSpeedPrecision
 from openfold3.core.utils.script_utils import set_ulimits
 from openfold3.entry_points.validator import (
+    ClusterEnvironmentOption,
     ExperimentConfig,
     InferenceExperimentConfig,
     TrainingExperimentConfig,
-    generate_seeds,
 )
 from openfold3.projects.of3_all_atom import safe_globals  # noqa: F401
 from openfold3.projects.of3_all_atom.config.dataset_configs import (
@@ -146,6 +151,10 @@ class ExperimentRunner(ABC):
 
         # Set resource limits
         set_ulimits()
+
+        precision = self.experiment_config.experiment_settings.fp32_matmul_precision
+        torch.set_float32_matmul_precision(precision)
+        logger.info(f"Set fp32 matmul precision to {precision!r}")
 
     ###############
     # Model and dataset setup
@@ -232,15 +241,62 @@ class ExperimentRunner(ABC):
     def is_rank_zero(self) -> bool:
         """Check if the current process is rank zero in an MPI environment."""
         if self.is_mpi:
-            return self.cluster_environment.global_rank() == 0
+            env = self.cluster_environment
+            assert env is not None  # is_mpi always resolves to MPIEnvironment
+            return env.global_rank() == 0
         else:
             _rank = _get_rank()
             return (_rank is None) or (_rank == 0)
 
     @property
-    def cluster_environment(self) -> MPIEnvironment | None:
-        """Return the MPI cluster environment if enabled."""
-        return MPIEnvironment() if self.is_mpi else None
+    def cluster_environment(self) -> ClusterEnvironment | None:
+        """Cluster environment passed to Lightning.
+
+        Default (``auto``): SLURM manages the ranks only if this process was
+        launched by ``srun``; otherwise Lightning starts the ranks locally.
+        This holds for single- and multi-GPU runs alike. Returns
+        ``LightningEnvironment`` inside a SLURM allocation without srun, and
+        ``None`` (Lightning detects the environment) everywhere else.
+
+        To change it, set ``pl_trainer_args.cluster_environment`` in the
+        runner yaml or pass ``run_openfold predict --cluster-environment``:
+        ``local`` -> ``LightningEnvironment``, ``slurm`` ->
+        ``SLURMEnvironment``, ``mpi`` -> ``MPIEnvironment`` (also selected by
+        the legacy ``mpi_plugin`` flag).
+
+        Lightning's own detection adopts ``SLURMEnvironment`` for any process
+        inside a SLURM allocation, including ``sbatch`` without ``srun``, where
+        no sibling ranks are ever launched and distributed init blocks forever
+        (issue #47). ``SLURM_STEP_ID`` is only set for srun-launched steps, so
+        its absence identifies that case.
+        """
+        choice = self.pl_trainer_args.cluster_environment
+        if self.is_mpi:
+            # Legacy flag, equivalent to cluster_environment="mpi".
+            choice = ClusterEnvironmentOption.MPI
+
+        explicit_environments: dict[
+            ClusterEnvironmentOption, type[ClusterEnvironment]
+        ] = {
+            ClusterEnvironmentOption.SLURM: SLURMEnvironment,
+            ClusterEnvironmentOption.LOCAL: LightningEnvironment,
+            ClusterEnvironmentOption.MPI: MPIEnvironment,
+        }
+        if choice in explicit_environments:
+            return explicit_environments[choice]()
+
+        # ClusterEnvironmentOption.AUTO
+        if SLURMEnvironment.detect() and "SLURM_STEP_ID" not in os.environ:
+            logger.warning(
+                "Inside a SLURM allocation but not launched by srun: using the"
+                " local launcher instead of SLURM rank binding. Set"
+                " pl_trainer_args.cluster_environment to 'slurm' or 'local' to"
+                " silence this warning, and launch with"
+                " `srun --ntasks-per-node=<devices>` if SLURM should manage"
+                " the ranks."
+            )
+            return LightningEnvironment()
+        return None
 
     @cached_property
     def strategy(self) -> DDPStrategy | DeepSpeedStrategy | str:
@@ -274,7 +330,9 @@ class ExperimentRunner(ABC):
     @cached_property
     def callbacks(self):
         """Set up and return the list of callbacks."""
-        _callbacks = [SecondsPerIterationProgressBar()]
+        _callbacks: list[pl.Callback] = []
+        if self.pl_trainer_args.enable_progress_bar:
+            _callbacks.append(SecondsPerIterationProgressBar())
 
         if self.memory_snapshot.enabled:
             _callbacks.append(
@@ -325,7 +383,12 @@ class ExperimentRunner(ABC):
     def trainer(self) -> pl.Trainer:
         """Create and return the trainer instance."""
         trainer_args = self.pl_trainer_args.model_dump(
-            exclude={"deepspeed_config_path", "distributed_timeout", "mpi_plugin"}
+            exclude={
+                "deepspeed_config_path",
+                "distributed_timeout",
+                "mpi_plugin",
+                "cluster_environment",
+            }
         )
         trainer_args.update(
             {
@@ -338,6 +401,13 @@ class ExperimentRunner(ABC):
 
         if self.profiler_config.enabled:
             trainer_args["profiler"] = self._build_profiler()
+
+        # DDP/DeepSpeed strategies carry the cluster environment themselves; the
+        # plain "auto" strategy does not, so pass it as a plugin to make the
+        # resolution identical for single- and multi-GPU runs.
+        cluster_environment = self.cluster_environment
+        if isinstance(self.strategy, str) and cluster_environment is not None:
+            trainer_args["plugins"] = [cluster_environment]
 
         return pl.Trainer(**trainer_args)
 
@@ -413,12 +483,33 @@ class TrainingExperimentRunner(ExperimentRunner):
         if self.do_manual_ckpt_loading:
             self.manual_load_checkpoint()
 
+    def _set_trainer_gradient_clipping(
+        self, clip_val: float | None, algorithm: str | None
+    ) -> None:
+        """Set pl_trainer_args gradient clipping, erroring on conflicting settings."""
+        gradient_clip_val = self.pl_trainer_args.gradient_clip_val
+        gradient_clip_algorithm = self.pl_trainer_args.gradient_clip_algorithm
+        val_conflicts = gradient_clip_val not in (None, clip_val)
+        algorithm_conflicts = gradient_clip_algorithm not in (None, algorithm)
+        if val_conflicts or algorithm_conflicts:
+            raise ValueError(
+                f"pl_trainer_args ({gradient_clip_val=}, {gradient_clip_algorithm=}) "
+                f"conflicts with the settings implied by the model config's "
+                f"settings.gradient_clipping ({clip_val=}, {algorithm=}). Configure "
+                f"gradient clipping with "
+                f"model_update.custom.settings.gradient_clipping instead."
+            )
+        self.pl_trainer_args.gradient_clip_val = clip_val
+        self.pl_trainer_args.gradient_clip_algorithm = algorithm
+
     def update_trainer_config(self):
         """
         Update trainer configuration based on model settings.
         This handles gradient clipping and accumulation settings.
         """
         if self.model_config.settings.gradient_clipping.per_sample_clipping:
+            self._set_trainer_gradient_clipping(None, None)
+
             # The training step with per-sample gradient clipping handles this
             # internally PL does not support manual optimization with
             # accumulate_grad_batches
@@ -450,8 +541,7 @@ class TrainingExperimentRunner(ExperimentRunner):
             clip_val = self.model_config.settings.gradient_clipping.clip_val
 
             # If DeepSpeed is enabled, these values will be passed to the DS config
-            self.pl_trainer_args.gradient_clip_val = clip_val
-            self.pl_trainer_args.gradient_clip_algorithm = "norm"
+            self._set_trainer_gradient_clipping(clip_val, "norm")
 
         # Update distributed sync seed used in the model
         # Currently used to sync the number of recycles across ranks
@@ -594,7 +684,7 @@ class TrainingExperimentRunner(ExperimentRunner):
         _callbacks.append(RankSpecificSeedCallback(base_seed=self.seed))
 
         _checkpoint = self.checkpoint_config
-        if _checkpoint is not None:
+        if _checkpoint is not None and self.pl_trainer_args.enable_checkpointing:
             _callbacks.append(ModelCheckpoint(**_checkpoint.model_dump()))
 
         if self.model_config.settings.debug.log_iteration_time:
@@ -627,15 +717,7 @@ class InferenceExperimentRunner(ExperimentRunner):
 
     experiment_config: InferenceExperimentConfig
 
-    def __init__(
-        self,
-        experiment_config: InferenceExperimentConfig,
-        num_diffusion_samples: int | None = None,
-        num_model_seeds: int | None = None,
-        use_msa_server: bool | None = None,
-        use_templates: bool | None = None,
-        output_dir: Path | None = None,
-    ):
+    def __init__(self, experiment_config: InferenceExperimentConfig):
         super().__init__(experiment_config)
 
         self.experiment_config = experiment_config
@@ -645,14 +727,9 @@ class InferenceExperimentRunner(ExperimentRunner):
         self.data_module_args = experiment_config.data_module_args
         self.seeds = experiment_config.experiment_settings.seeds
         self.output_writer_settings = experiment_config.output_writer_settings
+        # (query_id, seed) pairs that already have outputs and are not re-predicted
+        self.skip_datapoints: list[tuple[str, int]] = []
 
-        self.update_config_with_cli_args(
-            num_diffusion_samples,
-            num_model_seeds,
-            output_dir,
-            use_msa_server,
-            use_templates,
-        )
         msa_settings = experiment_config.msa_computation_settings
         intermediate_root = self.output_dir / INFERENCE_INTERMEDIATES_DIRNAME
         msa_settings._set_workspace_root(intermediate_root / MSA_INTERMEDIATE_DIRNAME)
@@ -664,17 +741,6 @@ class InferenceExperimentRunner(ExperimentRunner):
             / msa_settings.run_directory_name
         )
 
-    def set_num_diffusion_samples(self, num_diffusion_samples: int) -> None:
-        update_dict = {
-            "architecture": {
-                "shared": {
-                    "diffusion": {"no_full_rollout_samples": num_diffusion_samples}
-                }
-            }
-        }
-        model_config = self.model_config
-        model_config.update(update_dict)
-
     @cached_property
     def num_diffusion_samples(self) -> int:
         return self.model_config.architecture.shared.diffusion.no_full_rollout_samples
@@ -685,37 +751,6 @@ class InferenceExperimentRunner(ExperimentRunner):
         with skip_random_init():
             return self.project_entry.runner(self.model_config, log_dir=self.log_dir)
 
-    def update_config_with_cli_args(
-        self,
-        num_diffusion_samples: int | None,
-        num_model_seeds: int | None,
-        output_dir: Path | None,
-        use_msa_server: bool | None = None,
-        use_templates: bool | None = None,
-    ):
-        """Updates configuration given command line args.
-
-        ``use_msa_server`` and ``use_templates`` are tri-state: ``None`` means the
-        argument was not provided, so the runner yaml / config value is left as-is.
-        An explicit ``True`` or ``False`` overrides the yaml / config value.
-        """
-        if output_dir:
-            self.experiment_config.experiment_settings.output_dir = output_dir
-
-        if num_diffusion_samples:
-            logger.info(f"Set diffusion samples to {num_diffusion_samples}")
-            self.set_num_diffusion_samples(num_diffusion_samples)
-
-        if num_model_seeds:
-            start_seed = 42
-            self.seeds = generate_seeds(start_seed, num_model_seeds)
-
-        if use_msa_server is not None:
-            self.experiment_config.experiment_settings.use_msa_server = use_msa_server
-
-        if use_templates is not None:
-            self.experiment_config.experiment_settings.use_templates = use_templates
-
     @cached_property
     def use_msa_server(self) -> bool:
         return self.experiment_config.experiment_settings.use_msa_server
@@ -725,32 +760,53 @@ class InferenceExperimentRunner(ExperimentRunner):
         return self.experiment_config.experiment_settings.use_templates
 
     def remove_completed_queries_from_query_set(self, inference_query_set):
-        """Returns a new inference query set with previously completed runs removed."""
+        """Returns a new inference query set with previously completed runs removed.
+
+        A seed of a query counts as completed if a structure is present for all
+        diffusion samples. Queries whose seeds have all completed are removed from
+        the query set. For partially completed queries, the completed
+        (query_id, seed) pairs are stored in ``self.skip_datapoints`` so that only
+        the missing seeds are predicted.
+        """
 
         completed_structures = []
+        self.skip_datapoints = []
         structure_format = self.output_writer_settings.structure_format
 
         for query_id in inference_query_set.queries:
-            ## a structure must be present for all seeds and all diffusion samples
-            ## to count as completed
-            structure_exists = True
+            completed_seeds = []
+            all_seeds_completed = True
             for seed in self.seeds:
                 output_subdir = self.output_dir / query_id / f"seed_{seed}"
-                for s in range(self.num_diffusion_samples):
-                    file_prefix = (
+                seed_completed = all(
+                    (
                         output_subdir / f"{query_id}_seed_{seed}_sample_{s + 1}"
-                    )
-                    structure_file = Path(f"{file_prefix}_model.{structure_format}")
-                    structure_exists = structure_file.exists() and structure_exists
+                        f"_model.{structure_format}"
+                    ).exists()
+                    for s in range(self.num_diffusion_samples)
+                )
+                if seed_completed:
+                    completed_seeds.append(seed)
+                all_seeds_completed = all_seeds_completed and seed_completed
 
-            if structure_exists:
+            if all_seeds_completed:
                 completed_structures.append(query_id)
+            else:
+                self.skip_datapoints.extend(
+                    (query_id, seed) for seed in completed_seeds
+                )
 
         logger.info(
             "Skipping existing structures is enabled. Will skip "
             f"the following {len(completed_structures)} structures:"
             f" {completed_structures}"
         )
+        if self.skip_datapoints:
+            logger.info(
+                "Will skip the following "
+                f"{len(self.skip_datapoints)} completed (query_id, seed) pairs of "
+                f"partially completed structures: {self.skip_datapoints}"
+            )
 
         deduplicated_queries = {
             q_id: q
@@ -855,6 +911,7 @@ class InferenceExperimentRunner(ExperimentRunner):
             template=self.dataset_config_kwargs.template,
             template_preprocessor_settings=self.experiment_config.template_preprocessor_settings,
             pocket_sampling=self.dataset_config_kwargs.pocket_sampling,
+            skip_datapoints=self.skip_datapoints,
         )
         inference_spec = InferenceDatasetSpec(config=inference_config)
         return DataModuleConfig(

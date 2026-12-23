@@ -7,14 +7,36 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      
+
       # Check for linter compliance
       - name: Lint with Ruff
         uses: astral-sh/ruff-action@v3
+        with:
+          version-file: pyproject.toml
 
-      # Check for formatter compliance
-      - name: Check formatting with Ruff
+      # Check for formatter compliance. This covers .py files and the Python
+      # code blocks in .md files (extend-include in pyproject.toml); the rest of
+      # the markdown is checked by the mdformat job below.
+      - name: Check formatting with Ruff (Python and markdown code blocks)
         if: always()
         uses: astral-sh/ruff-action@v3
         with:
+          version-file: pyproject.toml
           args: 'format --check'
+
+  mdformat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # .mdformat.toml's `exclude` needs Python >= 3.13
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      # Check markdown formatting; versions match pyproject.toml / pixi.toml
+      - name: Install mdformat
+        run: pip install mdformat==1.0.0 mdformat-myst==0.3.0 mdformat-gfm==1.0.0
+
+      - name: Check markdown formatting with mdformat
+        run: mdformat --check .

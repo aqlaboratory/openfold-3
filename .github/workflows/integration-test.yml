@@ -4,7 +4,7 @@ on:
   schedule:
     # GitHub-hosted schedulers see heavy contention on the hour; offsetting by
     # 17 minutes reduces queue delay and avoids colliding with other
-    # AWS-runner-launching workflows that fire on :00.
+    # brev-runner-launching workflows that fire on :00.
     #
     # `on.schedule` cron entries can't be conditioned on `github.repository`
     # (no expression context is available there), so both times are
@@ -14,25 +14,27 @@ on:
   workflow_dispatch:
 
 jobs:
-  test-pixi-cuda:
+  test-pixi-cuda-brev:
     if: |
       github.event_name != 'schedule' ||
       (vars.RUN_NIGHTLY == 'true' && github.event.schedule == vars.NIGHTLY_CRON)
     permissions:
-      id-token: write
       contents: read
       packages: write
     strategy:
+      # Do not interrupt sibling provisioning before its cleanup mapping exists.
+      fail-fast: false
       matrix:
         include:
           - pixi_env: "openfold3-cuda12"
           - pixi_env: "openfold3-cuda13"
     concurrency:
-      group: ${{ github.workflow }}-pixi-cuda-${{ github.head_ref || github.ref }}-${{ matrix.pixi_env }}
+      group: ${{ github.workflow }}-pixi-cuda-brev-${{ github.head_ref || github.ref }}-${{ matrix.pixi_env }}
       cancel-in-progress: true
-    uses: ./.github/workflows/ci-integration-test-pixi-cuda-reusable.yml
+    uses: ./.github/workflows/ci-integration-test-pixi-cuda-brev-reusable.yml
     with:
       pixi_env: ${{ matrix.pixi_env }}
+      brev_instance_type: g5.4xlarge,g6.4xlarge
     secrets: inherit
 
   test-pixi-amd:
@@ -43,9 +45,14 @@ jobs:
       contents: read
       packages: write
     strategy:
+      # One persistent amd-gpu box: run envs one at a time so they don't
+      # compete for the GPU, and let each finish even if another fails.
+      max-parallel: 1
+      fail-fast: false
       matrix:
         include:
           - pixi_env: "openfold3-rocm7"
+          - pixi_env: "openfold3-rocm10"
     concurrency:
       group: ${{ github.workflow }}-pixi-amd-${{ github.head_ref || github.ref }}-${{ matrix.pixi_env }}
       cancel-in-progress: true

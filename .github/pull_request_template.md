@@ -4,8 +4,7 @@ Please also note our policies around [AI agentic contributions](https://openfold
 
 PLEASE DELETE THIS SECTION AFTER YOU HAVE READ IT
 
-
------------------------------------------
+______________________________________________________________________
 
 **Summary**
 

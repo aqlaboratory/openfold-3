@@ -44,18 +44,18 @@ The formal specification is defined in [format.py](https://github.com/aqlaborato
 }
 ```
 
-| Field | Description |
-|---|---|
-| **Key** (e.g. `"4ws7"`) | Unique structure identifier. Must match the folder/file names in `structure_files/`. |
-| `release_date` | Release date, used for time-based train/val splitting. |
-| `status` | Processing outcome: `"success"`, `"skipped"`, or `"failed"`. |
-| `resolution` | Resolution in Angstrom (NaN for NMR). Used for filtering. |
-| `experimental_method` | E.g. `"X-RAY DIFFRACTION"`. Used alongside resolution for filtering. |
-| `token_count` | Total tokens in the structure. Used to cap validation set size. |
-| `chains.*.entity_id` | Matches the `entity_id` attribute in the AtomArray. Symmetric chains share the same entity ID. |
-| `chains.*.molecule_type` | One of `PROTEIN`, `DNA`, `RNA`, `LIGAND`. |
-| `chains.*.reference_mol_id` | Ligand-only. Points to an entry in `reference_molecule_data`. |
-| `interfaces` | Pairs of chain IDs with minimum heavy-atom separation < 5 Angstrom. |
+| Field                       | Description                                                                                    |
+| --------------------------- | ---------------------------------------------------------------------------------------------- |
+| **Key** (e.g. `"4ws7"`)     | Unique structure identifier. Must match the folder/file names in `structure_files/`.           |
+| `release_date`              | Release date, used for time-based train/val splitting.                                         |
+| `status`                    | Processing outcome: `"success"`, `"skipped"`, or `"failed"`.                                   |
+| `resolution`                | Resolution in Angstrom (NaN for NMR). Used for filtering.                                      |
+| `experimental_method`       | E.g. `"X-RAY DIFFRACTION"`. Used alongside resolution for filtering.                           |
+| `token_count`               | Total tokens in the structure. Used to cap validation set size.                                |
+| `chains.*.entity_id`        | Matches the `entity_id` attribute in the AtomArray. Symmetric chains share the same entity ID. |
+| `chains.*.molecule_type`    | One of `PROTEIN`, `DNA`, `RNA`, `LIGAND`.                                                      |
+| `chains.*.reference_mol_id` | Ligand-only. Points to an entry in `reference_molecule_data`.                                  |
+| `interfaces`                | Pairs of chain IDs with minimum heavy-atom separation < 5 Angstrom.                            |
 
 ### Reference Molecule Data
 
@@ -90,13 +90,13 @@ Example entries (a standard monomeric ligand and a disaccharide glycan):
 }
 ```
 
-| Field | Description |
-|---|---|
-| **Key** | CCD code for monomeric ligands, or `[PDB-ID]_[entity-ID]` for multi-residue ligands (e.g. glycans). |
-| `residue_count` | Number of residues (1 for standard ligands, >1 for glycans). |
-| `conformer_gen_strategy` | Which strategy succeeded (see above). |
-| `fallback_conformer_pdb_id` | PDB-ID associated with model-derived fallback coordinates. `null` in practice. |
-| `canonical_smiles` | RDKit-canonicalized SMILES. Used for ligand clustering. |
+| Field                       | Description                                                                                         |
+| --------------------------- | --------------------------------------------------------------------------------------------------- |
+| **Key**                     | CCD code for monomeric ligands, or `[PDB-ID]_[entity-ID]` for multi-residue ligands (e.g. glycans). |
+| `residue_count`             | Number of residues (1 for standard ligands, >1 for glycans).                                        |
+| `conformer_gen_strategy`    | Which strategy succeeded (see above).                                                               |
+| `fallback_conformer_pdb_id` | PDB-ID associated with model-derived fallback coordinates. `null` in practice.                      |
+| `canonical_smiles`          | RDKit-canonicalized SMILES. Used for ligand clustering.                                             |
 
 ```{note}
 **Glycans (multi-residue ligands):** The handling of multi-residue ligands such as glycans is ambiguous in the AlphaFold3 SI. In OpenFold3, we link them together into single ligand molecules instead of separating the individual monomeric residues, to be consistent with the treatment of other covalent ligands. Unlike monomeric ligands which are keyed by their CCD code, glycans are keyed by `[PDB-ID]_[entity-ID]` (e.g. `"2pvw_2"`) and have `residue_count` >1. This technically means glycan reference molecules are not unique across structures, which causes some negligible overhead in preprocessing but does not matter at training time.
@@ -187,12 +187,12 @@ The example below shows the final form of a training cache entry, after template
 
 Additional fields compared to the metadata cache:
 
-| Field | Description |
-|---|---|
-| `alignment_representative_id` | Name of the corresponding MSA NPZ file in the alignment cache. |
-| `template_ids` | Template chain IDs to sample from during training. Added by the template preprocessing step; `null` for non-protein/RNA chains. |
-| `cluster_id` | Cluster assignment for this chain/interface. |
-| `cluster_size` | Number of members in the cluster. |
+| Field                         | Description                                                                                                                     |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `alignment_representative_id` | Name of the corresponding MSA NPZ file in the alignment cache.                                                                  |
+| `template_ids`                | Template chain IDs to sample from during training. Added by the template preprocessing step; `null` for non-protein/RNA chains. |
+| `cluster_id`                  | Cluster assignment for this chain/interface.                                                                                    |
+| `cluster_size`                | Number of members in the cluster.                                                                                               |
 
 ### Training Cache Reference Molecule Data
 
@@ -207,8 +207,8 @@ The `reference_molecule_data` section in the training cache carries over all fie
 }
 ```
 
-| Field | Description |
-|---|---|
+| Field                 | Description                                                                                                                                                                                                                    |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `set_fallback_to_nan` | Set to `true` when the fallback conformer coordinates originate from CCD model coordinates whose PDB-ID is outside the allowed training set date range (see `fallback_conformer_pdb_id`). `false` for all entries in practice. |
 
 ## Validation Cache
@@ -220,7 +220,7 @@ Script: [scripts/data_preprocessing/create_pdb_validation_dataset_cache.py](http
 Key differences from the training cache:
 
 - **Requires the training cache as input** for homology comparison
-- **Stricter filtering**: resolution <= 4.5 Angstrom, token limits
+- **Stricter filtering**: resolution \<= 4.5 Angstrom, token limits
 - **Homology detection**: 40% sequence identity threshold, 0.85 Tanimoto similarity for ligands
 - **Two subsets**: multimer and monomer validation sets
 
@@ -284,10 +284,10 @@ Example entry (subset of `7vl5` showing one protein chain, one ligand chain, and
 
 Additional fields compared to the training cache:
 
-| Field | Description |
-|---|---|
-| `low_homology` | Whether this chain/interface has low sequence homology to the training set (below 40% identity for proteins, below 0.85 Tanimoto for ligands). |
-| `metric_eligible` | Whether this chain/interface is eligible for metric computation. Requires low homology and, for ligand chains, sufficient model ranking fit. |
-| `use_metrics` | Whether this chain/interface is actually used for reporting metrics. A subset of `metric_eligible` entries, selected to balance the evaluation set. |
-| `ranking_model_fit` | Ligand model quality score from RCSB (0-1). `null` for non-ligand chains. Used to filter out poorly-modeled ligands. |
-| `source_subset` | Which validation subset this entry belongs to: `"base"` (available to both), `"multimer"`, or `"monomer"`. This is mostly for debugging purposes and refers to the specific AF3 validation building protocol |
+| Field               | Description                                                                                                                                                                                                  |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `low_homology`      | Whether this chain/interface has low sequence homology to the training set (below 40% identity for proteins, below 0.85 Tanimoto for ligands).                                                               |
+| `metric_eligible`   | Whether this chain/interface is eligible for metric computation. Requires low homology and, for ligand chains, sufficient model ranking fit.                                                                 |
+| `use_metrics`       | Whether this chain/interface is actually used for reporting metrics. A subset of `metric_eligible` entries, selected to balance the evaluation set.                                                          |
+| `ranking_model_fit` | Ligand model quality score from RCSB (0-1). `null` for non-ligand chains. Used to filter out poorly-modeled ligands.                                                                                         |
+| `source_subset`     | Which validation subset this entry belongs to: `"base"` (available to both), `"multimer"`, or `"monomer"`. This is mostly for debugging purposes and refers to the specific AF3 validation building protocol |

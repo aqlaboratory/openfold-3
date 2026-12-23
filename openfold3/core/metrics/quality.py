@@ -698,11 +698,10 @@ def dockq(
                 contacts_nat, min=1.0
             )
 
-            # Add contact data
-            dockq_result.chain_pair_to_n_contacts[chain_id_pair] = torch.sum(
-                contacts_gt_d_fnat_res, dim=[-1, -2]
-            )
-            dockq_result.chain_pair_to_n_if_res[chain_id_pair] = torch.sum(
+            # Contact data; recorded together with the DockQ score below, so an
+            # interface skipped in between leaves no partial entry behind
+            n_contacts = torch.sum(contacts_gt_d_fnat_res, dim=[-1, -2])
+            n_if_res = torch.sum(
                 torch.sum(contacts_gt_d_fnat_res, dim=-1) > 0, dim=-1
             ) + torch.sum(torch.sum(contacts_gt_d_fnat_res, dim=-2) > 0, dim=-1)
 
@@ -826,6 +825,8 @@ def dockq(
                 chain_id_to_moltype[cj.item()],
             )
             dockq_result.chain_pair_to_dockq[chain_id_pair] = dockq_score
+            dockq_result.chain_pair_to_n_contacts[chain_id_pair] = n_contacts
+            dockq_result.chain_pair_to_n_if_res[chain_id_pair] = n_if_res
     return dockq_result
 
 

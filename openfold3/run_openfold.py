@@ -17,22 +17,53 @@ r"""
 Main run script for OpenFold3. Please see the README for usage details.
 
 """
+
 # ruff: noqa: F821
 
 import logging
 import os
 from pathlib import Path
+from typing import Any
 
 import click
 
 from openfold3.core.config import config_utils
-from openfold3.entry_points.import_utils import (
-    _configure_torch_backend,
-    _enable_tf32,
-)
+from openfold3.entry_points.import_utils import _configure_torch_backend
 from openfold3.entry_points.parameters import DEFAULT_CACHE_PATH
 
 logger = logging.getLogger(__name__)
+
+# Starting seed that `--num-model-seeds` generates its seeds from
+NUM_MODEL_SEEDS_START_SEED = 42
+
+_USE_TF32_HELP = (
+    "Shortcut for experiment_settings.fp32_matmul_precision: true sets 'high'"
+    " (TF32 or an equivalent), false sets 'highest'. If unset, the value from the"
+    " runner yaml (or the default) is used."
+)
+
+
+def _override(runner_args: dict[str, Any], path: str, value: object) -> None:
+    """Set the runner setting at the dotted `path` to a command line value.
+
+    `None` means the option wasn't given and it is not added. Overrides are
+    merged before the config is validated, so they're validated and recorded
+    like any other setting.
+    """
+    if value is None:
+        return
+    *parents, leaf = path.split(".")
+    update: dict[str, Any] = {leaf: value}
+    for key in reversed(parents):
+        update = {key: update}
+    config_utils.deep_update(runner_args, update)
+
+
+def _fp32_matmul_precision(use_tf32: bool | None) -> str | None:
+    """The `fp32_matmul_precision` that `--use_tf32` stands for."""
+    if use_tf32 is None:
+        return None
+    return "high" if use_tf32 else "highest"
 
 
 @click.group()
@@ -59,19 +90,17 @@ def cli():
 @click.option(
     "--use_tf32",
     type=bool,
-    default=False,
-    help="Use tf32 precision",
+    default=None,
+    help=_USE_TF32_HELP + " The default for training is 'highest'.",
 )
 def train(
     runner_yaml: Path,
     seed: int | None = None,
     data_seed: int | None = None,
-    use_tf32: bool = False,
+    use_tf32: bool | None = None,
 ):
     """Perform a training experiment with a preprepared dataset cache."""
     _configure_torch_backend()
-    if use_tf32:
-        _enable_tf32()
 
     from openfold3.entry_points.experiment_runner import (
         TrainingExperimentRunner,
@@ -81,13 +110,13 @@ def train(
     )
 
     runner_dict = config_utils.load_yaml(runner_yaml)
-
-    # overwrite seed defaults if provided:
-    if seed is not None:
-        runner_dict["experiment_settings"]["seed"] = seed
-
-    if data_seed is not None:
-        runner_dict["data_module_args"]["data_seed"] = data_seed
+    _override(runner_dict, "experiment_settings.seed", seed)
+    _override(runner_dict, "data_module_args.data_seed", data_seed)
+    _override(
+        runner_dict,
+        "experiment_settings.fp32_matmul_precision",
+        _fp32_matmul_precision(use_tf32),
+    )
 
     expt_config = TrainingExperimentConfig.model_validate(runner_dict)
 
@@ -109,33 +138,45 @@ def train(
     "--inference_ckpt_path",
     type=click.Path(exists=True, file_okay=True, dir_okay=True, path_type=Path),
     required=False,
-    help="Path for model checkpoint to be used for inference. "
-    "If not specified, will attempt to find or download parameters to "
-    "$OPENFOLD_CACHE [default: ~/.openfold3/]",
+    help="Path for model checkpoint to be used for inference. Replaces the"
+    " checkpoint path and name from the runner yaml. Mutually exclusive with"
+    " --inference-ckpt-name. If neither is set, uses the default checkpoint"
+    " name downloaded to $OPENFOLD_CACHE [default: ~/.openfold3/]",
 )
 @click.option(
     "--inference-ckpt-name",
     "--inference_ckpt_name",
     type=str,
     required=False,
-    help="Name of the checkpoint to be used for inference."
-    " Only used if `inference_ckpt_path` is not specified.",
+    help="Name of the checkpoint to be used for inference. Replaces the"
+    " checkpoint path and name from the runner yaml. Mutually exclusive with"
+    " --inference-ckpt-path. If neither is set, uses the default checkpoint"
+    " name downloaded to $OPENFOLD_CACHE [default: ~/.openfold3/]",
 )
 @click.option(
     "--num-diffusion-samples",
     "--num_diffusion_samples",
-    type=int,
+    type=click.IntRange(min=1),
     default=None,
     required=False,
-    help="Number of diffusion samples to generate for each query.",
+    help=(
+        "Number of diffusion samples to generate for each query. Shortcut for"
+        " model_update.custom.architecture.shared.diffusion.no_full_rollout_samples."
+    ),
 )
 @click.option(
     "--num-model-seeds",
     "--num_model_seeds",
-    type=int,
+    type=click.IntRange(min=1),
     default=None,
     required=False,
-    help="Number of model seeds to use for each query.",
+    help=(
+        "Number of model seeds to use for each query, generated from a fixed"
+        " starting seed. Replaces the seeds from the runner yaml: shortcut for"
+        f" setting experiment_settings.seeds to {NUM_MODEL_SEEDS_START_SEED} and"
+        " experiment_settings.num_seeds. To generate seeds from another"
+        " starting seed, set both in the runner yaml."
+    ),
 )
 @click.option(
     "--runner-yaml",
@@ -172,10 +213,23 @@ def train(
     help="Output directory for writing results",
 )
 @click.option(
+    "--cluster-environment",
+    "--cluster_environment",
+    type=click.Choice(["auto", "slurm", "local", "mpi"]),
+    default=None,
+    help=(
+        "How distributed ranks are launched. 'auto' (default): SLURM manages"
+        " the ranks only if launched with srun, otherwise OpenFold3 starts them"
+        " itself. 'local': always start them locally. 'slurm': always let SLURM"
+        " manage them (launch with srun). 'mpi': use MPI. If unset, the value"
+        " from the runner yaml (or the default) is used."
+    ),
+)
+@click.option(
     "--use_tf32",
     type=bool,
-    default=True,
-    help="Use tf32 precision",
+    default=None,
+    help=_USE_TF32_HELP + " The default for prediction is 'high'.",
 )
 def predict(
     query_json: Path,
@@ -187,12 +241,11 @@ def predict(
     use_msa_server: bool | None = None,
     use_templates: bool | None = None,
     output_dir: Path | None = None,
-    use_tf32: bool = True,
+    cluster_environment: str | None = None,
+    use_tf32: bool | None = None,
 ):
     """Perform inference on a set of queries defined in the query_json."""
     _configure_torch_backend()
-    if use_tf32:
-        _enable_tf32()
 
     from openfold3.entry_points.experiment_runner import (
         InferenceExperimentRunner,
@@ -220,20 +273,37 @@ def predict(
     if runner_yaml:
         config_utils.deep_update(runner_args, config_utils.load_yaml(runner_yaml))
 
-    expt_config = InferenceExperimentConfig(
-        inference_ckpt_path=inference_ckpt_path,
-        inference_ckpt_name=inference_ckpt_name,
-        user_default_runner_yaml_path=user_default_runner_path,
-        **runner_args,
-    )
-    expt_runner = InferenceExperimentRunner(
-        expt_config,
+    runner_args["user_default_runner_yaml_path"] = user_default_runner_path
+
+    # The path and name select the checkpoint together, so either option
+    # replaces both settings from the runner yaml. Pydantic model validation
+    # handles validation of the checkpoint path and name combination.
+    if inference_ckpt_path is not None or inference_ckpt_name is not None:
+        runner_args.pop("inference_ckpt_path", None)
+        runner_args.pop("inference_ckpt_name", None)
+    _override(runner_args, "inference_ckpt_path", inference_ckpt_path)
+    _override(runner_args, "inference_ckpt_name", inference_ckpt_name)
+    _override(runner_args, "experiment_settings.output_dir", output_dir)
+    _override(runner_args, "experiment_settings.use_msa_server", use_msa_server)
+    _override(runner_args, "experiment_settings.use_templates", use_templates)
+    _override(
+        runner_args,
+        "model_update.custom.architecture.shared.diffusion.no_full_rollout_samples",
         num_diffusion_samples,
-        num_model_seeds,
-        use_msa_server,
-        use_templates,
-        output_dir,
     )
+    # Like the checkpoint options, this replaces both seed settings.
+    if num_model_seeds is not None:
+        _override(runner_args, "experiment_settings.seeds", NUM_MODEL_SEEDS_START_SEED)
+        _override(runner_args, "experiment_settings.num_seeds", num_model_seeds)
+    _override(runner_args, "pl_trainer_args.cluster_environment", cluster_environment)
+    _override(
+        runner_args,
+        "experiment_settings.fp32_matmul_precision",
+        _fp32_matmul_precision(use_tf32),
+    )
+
+    expt_config = InferenceExperimentConfig.model_validate(runner_args)
+    expt_runner = InferenceExperimentRunner(expt_config)
 
     # Load inference query set
     query_set = InferenceQuerySet.from_json(query_json)

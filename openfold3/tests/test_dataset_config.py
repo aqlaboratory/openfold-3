@@ -16,7 +16,7 @@ import textwrap
 from types import SimpleNamespace
 from unittest.mock import PropertyMock, patch
 
-import pytest  # noqa: F401  - used for pytest tmp fixture
+import pytest
 
 from openfold3.core.config import config_utils
 from openfold3.core.data.framework.data_module import (
@@ -28,14 +28,21 @@ from openfold3.core.data.pipelines.preprocessing.template import (
 )
 from openfold3.core.data.tools.colabfold_msa_server import MsaComputationSettings
 from openfold3.projects.of3_all_atom.config.dataset_configs import (
+    DATASET_CONFIG_REGISTRY,
     InferenceDatasetSpec,
     InferenceJobConfig,
     TrainingDatasetPaths,
     TrainingDatasetSpec,
+    WeightedPDBConfig,
 )
 from openfold3.projects.of3_all_atom.config.inference_query_format import (
     InferenceQuerySet,
 )
+
+
+def test_register_dataset_config_returns_decorated_class():
+    assert isinstance(WeightedPDBConfig, type)
+    assert DATASET_CONFIG_REGISTRY.get("WeightedPDBDataset") is WeightedPDBConfig
 
 
 class TestOF3DatasetConfigConstruction:
@@ -61,16 +68,16 @@ class TestOF3DatasetConfigConstruction:
                         interface_distance_threshold: 12.5
                         ligand_inclusion_distance: 4.5
                 dataset_paths:
-                    alignments_directory: None 
-                    alignment_array_directory: {tmp_path} 
-                    dataset_cache_file: {test_dummy_file} 
+                    alignments_directory: None
+                    alignment_array_directory: {tmp_path}
+                    dataset_cache_file: {test_dummy_file}
                     target_structure_file_format: npz
-                    target_structures_directory: {tmp_path} 
+                    target_structures_directory: {tmp_path}
                     reference_molecule_directory: {tmp_path}
-                    template_cache_directory: {tmp_path} 
-                    template_structures_directory: {tmp_path} 
+                    template_cache_directory: {tmp_path}
+                    template_structures_directory: {tmp_path}
                     template_file_format: cif
-                    ccd_file: None 
+                    ccd_file: None
         """)
         test_yaml_file = tmp_path / "runner.yml"
         test_yaml_file.write_text(test_yaml_str)
@@ -132,20 +139,20 @@ class TestOF3DatasetConfigConstruction:
         test_yaml_str = textwrap.dedent(f"""\
             name: dataset1
             mode: train
-            dataset_class: ProteinMonomerDataset 
+            dataset_class: ProteinMonomerDataset
             weight: 0.5
             config:
                 dataset_paths:
                     alignments_directory: none
-                    alignment_array_directory: {tmp_path} 
-                    dataset_cache_file: {test_dummy_file} 
+                    alignment_array_directory: {tmp_path}
+                    dataset_cache_file: {test_dummy_file}
                     target_structure_file_format: npz
-                    target_structures_directory: {tmp_path} 
+                    target_structures_directory: {tmp_path}
                     reference_molecule_directory: {tmp_path}
-                    template_cache_directory: {tmp_path} 
-                    template_structures_directory: {tmp_path} 
+                    template_cache_directory: {tmp_path}
+                    template_structures_directory: {tmp_path}
                     template_file_format: cif
-                    ccd_file: None 
+                    ccd_file: None
         """)
         test_yaml_file = tmp_path / "runner.yml"
         test_yaml_file.write_text(test_yaml_str)
@@ -191,20 +198,20 @@ class TestOF3DatasetConfigConstruction:
         test_yaml_str = textwrap.dedent(f"""\
             name: dataset1
             mode: train
-            dataset_class: DisorderedPDBDataset 
+            dataset_class: DisorderedPDBDataset
             weight: 0.02
             config:
                 dataset_paths:
                     alignments_directory: none
-                    alignment_array_directory: {tmp_path} 
-                    dataset_cache_file: {test_dummy_file} 
+                    alignment_array_directory: {tmp_path}
+                    dataset_cache_file: {test_dummy_file}
                     target_structure_file_format: npz
-                    target_structures_directory: {tmp_path} 
+                    target_structures_directory: {tmp_path}
                     reference_molecule_directory: {tmp_path}
-                    template_cache_directory: {tmp_path} 
-                    template_structure_array_directory: {tmp_path} 
+                    template_cache_directory: {tmp_path}
+                    template_structure_array_directory: {tmp_path}
                     template_file_format: npz
-                    ccd_file: None 
+                    ccd_file: None
         """)
         test_yaml_file = tmp_path / "runner.yml"
         test_yaml_file.write_text(test_yaml_str)

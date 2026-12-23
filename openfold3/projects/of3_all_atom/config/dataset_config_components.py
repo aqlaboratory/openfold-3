@@ -24,6 +24,7 @@ The main sections of the dataset configuration are:
 from typing import Annotated
 
 from pydantic import BaseModel, BeforeValidator
+from pydantic import ConfigDict as PydanticConfigDict
 
 from openfold3.core.config.config_utils import _convert_molecule_type
 from openfold3.core.data.resources.residues import MoleculeType
@@ -53,9 +54,11 @@ class MSASettings(BaseModel):
         moltypes (list[MoleculeType]):
             Molecule types to generate MSA features for. Only "protein" and "rna" are
             supported.
-        max_seq_counts (dict):
-            Maximum number of sequences to use from each MSA file specified by the
-            corresponding key
+        max_seq_counts (dict[str, int]):
+            Maximum number of sequences to read from each MSA file, by file name.
+            .sto/.a3m files not named here are not parsed, and a count of 0 reads
+            no sequences, including from .npz files. A config value replaces the
+            whole default, so it must list every MSA file to parse.
         msas_to_pair (list[str]):
             Designated MSA files to use for online pairing. Requires species information
             to be present in the MSA files in the format outlined in the Precomputed MSA
@@ -77,7 +80,7 @@ class MSASettings(BaseModel):
         MoleculeType.PROTEIN,
         MoleculeType.RNA,
     ]
-    max_seq_counts: dict = {
+    max_seq_counts: dict[str, int] = {
         "uniref90_hits": 10000,
         "uniprot_hits": 50000,
         "bfd_uniclust_hits": 10000000,
@@ -116,19 +119,32 @@ class MSASettings(BaseModel):
     paired_msa_order: list = ["colabfold_paired"]
 
 
-class TemplateDistogramSettings(BaseModel):
-    min_bin: float = 3.25
-    max_bin: float = 50.75
-    n_bins: int = 39
-
-
 class TemplateSettings(BaseModel):
     """Settings for processing Template features."""
+
+    model_config = PydanticConfigDict(extra="forbid")
 
     n_templates: int = 4
     take_top_k: bool = False
     min_n_tokens_per_chain: int = 5
-    distogram: TemplateDistogramSettings = TemplateDistogramSettings()
+
+
+# The settings classes below with different defaults are subclasses rather than
+# instances of the base class with different values, so that a partial section
+# in a config (e.g. `template: {n_templates: 2}`) keeps them: pydantic builds a
+# partial section from the field type's defaults.
+
+
+class InferenceMSASettings(MSASettings):
+    """MSA settings for inference, also used for validation."""
+
+    subsample_main: bool = False
+
+
+class InferenceTemplateSettings(TemplateSettings):
+    """Template settings for inference, also used for validation."""
+
+    take_top_k: bool = True
 
 
 class CropWeights(BaseModel):
@@ -137,12 +153,26 @@ class CropWeights(BaseModel):
     spatial_interface: float = 0.4
 
 
+class MonomerCropWeights(CropWeights):
+    contiguous: float = 0.25
+    spatial: float = 0.75
+    spatial_interface: float = 0.0
+
+
 class TokenCropSettings(BaseModel):
     """Settings for "standard" token-wise cropping."""
 
     enabled: bool = True
     token_budget: int = 384
     crop_weights: CropWeights = CropWeights()
+
+
+class MonomerTokenCropSettings(TokenCropSettings):
+    crop_weights: MonomerCropWeights = MonomerCropWeights()
+
+
+class DisabledTokenCropSettings(TokenCropSettings):
+    enabled: bool = False
 
 
 class ChainCropSettings(BaseModel):
@@ -154,11 +184,29 @@ class ChainCropSettings(BaseModel):
     ligand_inclusion_distance: float = 5.0
 
 
+class EnabledChainCropSettings(ChainCropSettings):
+    enabled: bool = True
+
+
 class CropSettings(BaseModel):
     """Settings for crop featurization."""
 
     token_crop: TokenCropSettings = TokenCropSettings()
     chain_crop: ChainCropSettings = ChainCropSettings()
+
+
+class ChainCroppedCropSettings(CropSettings):
+    """Crop settings with chain-wise pre-cropping enabled."""
+
+    chain_crop: EnabledChainCropSettings = EnabledChainCropSettings()
+
+
+class MonomerCropSettings(CropSettings):
+    token_crop: MonomerTokenCropSettings = MonomerTokenCropSettings()
+
+
+class ValidationCropSettings(CropSettings):
+    token_crop: DisabledTokenCropSettings = DisabledTokenCropSettings()
 
 
 class LossWeights(BaseModel):
@@ -170,6 +218,15 @@ class LossWeights(BaseModel):
     plddt: float = 1e-4
     pae: float = 1e-4
     pde: float = 1e-4
+
+
+class DistillationLossWeights(LossWeights):
+    """Loss weights for distillation sets, which have no confidence losses."""
+
+    experimentally_resolved: float = 0.0
+    plddt: float = 0.0
+    pae: float = 0.0
+    pde: float = 0.0
 
 
 class LossConfig(BaseModel):
@@ -184,3 +241,20 @@ class LossConfig(BaseModel):
         "pae",
     ]
     loss_weights: LossWeights = LossWeights()
+
+
+class DistillationLossConfig(LossConfig):
+    loss_weights: DistillationLossWeights = DistillationLossWeights()
+
+
+class SampleWeights(BaseModel):
+    """Datapoint sampling weights for the weighted PDB datasets (AF3 SI section
+    2.5.1, Algorithm 1)."""
+
+    model_config = PydanticConfigDict(extra="forbid")
+
+    a_prot: float = 3.0
+    a_nuc: float = 3.0
+    a_ligand: float = 1.0
+    w_chain: float = 0.5
+    w_interface: float = 1.0

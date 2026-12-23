@@ -21,13 +21,18 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import ml_collections as mlc
 import pytest
+import yaml
 from click.testing import CliRunner
+from pydantic import ValidationError
+from pytorch_lightning.callbacks import ModelCheckpoint
 from pytorch_lightning.loggers import WandbLogger
 
 import openfold3.core.model.primitives.initialization as initialization
@@ -35,6 +40,7 @@ from openfold3 import run_openfold, setup_openfold
 from openfold3.core.config import config_utils
 from openfold3.core.data.framework.data_module import DataModuleConfig
 from openfold3.core.data.pipelines.preprocessing import template as template_module
+from openfold3.core.utils.callbacks import SecondsPerIterationProgressBar
 from openfold3.entry_points.experiment_runner import (
     InferenceExperimentRunner,
     TrainingExperimentRunner,
@@ -50,7 +56,10 @@ from openfold3.entry_points.parameters import (
     CheckpointEntry,
 )
 from openfold3.entry_points.validator import (
+    CheckpointConfig,
     InferenceExperimentConfig,
+    LoggingConfig,
+    PlTrainerArgs,
     TrainingExperimentConfig,
     TrainingExperimentSettings,
     WandbConfig,
@@ -58,7 +67,11 @@ from openfold3.entry_points.validator import (
 from openfold3.projects.of3_all_atom.config.inference_query_format import (
     InferenceQuerySet,
 )
-from openfold3.projects.of3_all_atom.project_entry import ModelUpdate, OF3ProjectEntry
+from openfold3.projects.of3_all_atom.project_entry import (
+    ModelUpdate,
+    OF3ProjectEntry,
+    TrainingModelUpdate,
+)
 from openfold3.setup_openfold import OpenFoldSetupConfig
 
 
@@ -283,32 +296,6 @@ class TestModelUpdate:
         with pytest.raises(KeyError, match="config is locked"):
             project_entry.get_model_config_with_update(model_update)
 
-    def test_model_update_with_diffusion_samples(self, tmp_path, dummy_ckpt_file):
-        """Test application of model update and num_diffusion_samples cli argument."""
-        test_yaml_str = textwrap.dedent("""\
-            model_update:
-              custom:
-                architecture:
-                  shared:
-                    num_recycles: 1
-        """)
-        test_yaml_file = tmp_path / "runner.yml"
-        test_yaml_file.write_text(test_yaml_str)
-        expt_config = InferenceExperimentConfig(
-            inference_ckpt_path=dummy_ckpt_file,
-            **config_utils.load_yaml(test_yaml_file),
-        )
-        expt_runner = InferenceExperimentRunner(expt_config)
-        expected_num_diffusion_samples = 17
-        expt_runner.set_num_diffusion_samples(expected_num_diffusion_samples)
-        model_config = expt_runner.model_config
-        assert (
-            model_config.architecture.shared.diffusion.no_full_rollout_samples
-            == expected_num_diffusion_samples
-        )
-        # Verify settings from model_update section are also applied
-        assert model_config.architecture.shared.num_recycles == 1
-
     def test_low_mem_model_config_preset(self, tmp_path, dummy_ckpt_file):
         test_dummy_file = tmp_path / "test.json"
         test_dummy_file.write_text("test")
@@ -414,6 +401,291 @@ class TestAcceleratorWillUseMps:
             return_value=mps_available,
         ):
             assert _accelerator_will_use_mps(accelerator) is mps_available
+
+
+TEST_CHECKPOINT_FILENAME = "of3-{epoch}"  # differs from the CheckpointConfig default
+
+
+class TestTrainerCallbackFlags:
+    """enable_progress_bar and enable_checkpointing control the callbacks
+    OpenFold3 adds."""
+
+    @staticmethod
+    def _training_runner(
+        output_dir: Path, pl_trainer_args: dict[str, object]
+    ) -> TrainingExperimentRunner:
+        expt_config = TrainingExperimentConfig(
+            dataset_paths={},
+            dataset_configs={},
+            experiment_settings=TrainingExperimentSettings(output_dir=output_dir),
+            pl_trainer_args=PlTrainerArgs.model_validate(
+                {"accelerator": "cpu", **pl_trainer_args}
+            ),
+            checkpoint_config=CheckpointConfig(filename=TEST_CHECKPOINT_FILENAME),
+        )
+        return TrainingExperimentRunner(expt_config)
+
+    @pytest.mark.parametrize(
+        "pl_trainer_args, expect_progress_bar",
+        [
+            ({}, True),
+            ({"enable_progress_bar": True}, True),
+            ({"enable_progress_bar": False}, False),
+        ],
+    )
+    def test_inference_progress_bar(
+        self, dummy_ckpt_file, pl_trainer_args, expect_progress_bar
+    ):
+        expt_config = InferenceExperimentConfig(
+            inference_ckpt_path=dummy_ckpt_file,
+            pl_trainer_args=PlTrainerArgs.model_validate(pl_trainer_args),
+        )
+        callbacks = InferenceExperimentRunner(expt_config).callbacks
+        has_progress_bar = any(
+            isinstance(c, SecondsPerIterationProgressBar) for c in callbacks
+        )
+        assert has_progress_bar == expect_progress_bar
+
+    @pytest.mark.parametrize(
+        "pl_trainer_args, expect_checkpoint, expect_progress_bar",
+        [
+            ({}, True, True),
+            ({"enable_checkpointing": True}, True, True),
+            ({"enable_checkpointing": False}, False, True),
+            ({"enable_progress_bar": False}, True, False),
+        ],
+    )
+    def test_training_trainer_callbacks(
+        self, tmp_path, pl_trainer_args, expect_checkpoint, expect_progress_bar
+    ):
+        runner = self._training_runner(tmp_path, pl_trainer_args)
+        checkpoints = [c for c in runner.callbacks if isinstance(c, ModelCheckpoint)]
+        if expect_checkpoint:
+            assert len(checkpoints) == 1
+            assert checkpoints[0].filename == TEST_CHECKPOINT_FILENAME
+        else:
+            assert checkpoints == []
+        has_progress_bar = any(
+            isinstance(c, SecondsPerIterationProgressBar) for c in runner.callbacks
+        )
+        assert has_progress_bar == expect_progress_bar
+
+        # Lightning accepts the callbacks together with the flags
+        trainer = runner.trainer
+        if not expect_checkpoint:
+            assert trainer.checkpoint_callbacks == []
+
+    @pytest.mark.parametrize(
+        "experiment_settings, match",
+        [
+            ({"restart_checkpoint_path": "last"}, "explicit checkpoint file"),
+            ({"preemption_safe_resume": True}, "preemption_safe_resume requires"),
+        ],
+    )
+    def test_resume_without_checkpointing_rejected(
+        self, tmp_path, experiment_settings, match
+    ):
+        with pytest.raises(ValueError, match=match):
+            TrainingExperimentConfig(
+                dataset_paths={},
+                dataset_configs={},
+                experiment_settings=TrainingExperimentSettings(
+                    output_dir=tmp_path, **experiment_settings
+                ),
+                pl_trainer_args=PlTrainerArgs(enable_checkpointing=False),
+                logging_config=LoggingConfig(
+                    wandb_config=WandbConfig(project="p", id="run")
+                ),
+            )
+
+    def test_explicit_restart_without_checkpointing_accepted(self, tmp_path):
+        ckpt = tmp_path / "restart.ckpt"
+        ckpt.touch()
+        expt_config = TrainingExperimentConfig(
+            dataset_paths={},
+            dataset_configs={},
+            experiment_settings=TrainingExperimentSettings(
+                output_dir=tmp_path, restart_checkpoint_path=str(ckpt)
+            ),
+            pl_trainer_args=PlTrainerArgs(enable_checkpointing=False),
+        )
+        assert expt_config.experiment_settings.restart_checkpoint_path == str(ckpt)
+
+
+class TestPlTrainerArgsPassthrough:
+    """pl_trainer_args reach pl.Trainer, with OpenFold3's defaults applied."""
+
+    # Non-default clip val so we're sure the value is coming from the test
+    _CLIP_VAL = (
+        OF3ProjectEntry()
+        .get_model_config_with_update(ModelUpdate(presets=["train"]))
+        .settings.gradient_clipping.clip_val
+        + 1
+    )
+
+    @staticmethod
+    def _pl_trainer_kwargs(
+        ckpt: Path, pl_trainer_args: dict[str, object]
+    ) -> dict[str, object]:
+        expt_config = InferenceExperimentConfig(
+            inference_ckpt_path=ckpt,
+            pl_trainer_args=PlTrainerArgs.model_validate(pl_trainer_args),
+        )
+        with patch("pytorch_lightning.Trainer") as mock_trainer:
+            _ = InferenceExperimentRunner(expt_config).trainer
+        mock_trainer.assert_called_once()
+        return dict(mock_trainer.call_args.kwargs)
+
+    @staticmethod
+    def _training_config(
+        output_dir: Path,
+        pl_trainer_args: dict[str, object],
+        gradient_clipping: dict[str, object] | None = None,
+    ) -> TrainingExperimentConfig:
+        """Training config on CPU; gradient_clipping overrides the train
+        preset's model settings."""
+        custom = {}
+        if gradient_clipping is not None:
+            custom = {"settings": {"gradient_clipping": gradient_clipping}}
+        return TrainingExperimentConfig(
+            dataset_paths={},
+            dataset_configs={},
+            experiment_settings=TrainingExperimentSettings(output_dir=output_dir),
+            pl_trainer_args=PlTrainerArgs.model_validate(
+                {"accelerator": "cpu", **pl_trainer_args}
+            ),
+            model_update=TrainingModelUpdate(custom=custom),
+        )
+
+    def test_openfold3_defaults(self, dummy_ckpt_file):
+        kwargs = self._pl_trainer_kwargs(dummy_ckpt_file, {})
+        expected = {
+            "max_epochs": 1000,
+            "accelerator": "gpu",
+            "precision": "32-true",
+            "num_nodes": 1,
+            "devices": 1,
+            "log_every_n_steps": 1,
+            "enable_model_summary": False,
+            "enable_progress_bar": True,
+            "enable_checkpointing": True,
+            "accumulate_grad_batches": 1,
+            "gradient_clip_val": None,
+            "gradient_clip_algorithm": None,
+            "use_distributed_sampler": True,
+        }
+        assert {k: kwargs[k] for k in expected} == expected
+
+    def test_openfold3_only_settings_not_passed(self, dummy_ckpt_file):
+        kwargs = self._pl_trainer_kwargs(dummy_ckpt_file, {})
+        for name in (
+            "deepspeed_config_path",
+            "distributed_timeout",
+            "mpi_plugin",
+            "cluster_environment",
+        ):
+            assert name not in kwargs
+
+    @pytest.mark.parametrize(
+        "pl_trainer_args",
+        [
+            {"num_sanity_val_steps": 0},
+            {"deterministic": True},
+            {"enable_checkpointing": False},
+            {"profiler": "simple"},
+            {"max_epochs": -1, "log_every_n_steps": 50},
+        ],
+    )
+    def test_user_values_passed_through(self, dummy_ckpt_file, pl_trainer_args):
+        kwargs = self._pl_trainer_kwargs(dummy_ckpt_file, pl_trainer_args)
+        assert {k: kwargs[k] for k in pl_trainer_args} == pl_trainer_args
+
+    @pytest.mark.parametrize(
+        "name", ["default_root_dir", "strategy", "callbacks", "logger"]
+    )
+    def test_runner_managed_args_rejected(self, name):
+        with pytest.raises(ValueError, match="cannot be set"):
+            PlTrainerArgs(**{name: None})
+
+    def test_profiler_conflict_rejected(self, dummy_ckpt_file):
+        with pytest.raises(ValueError, match="not both"):
+            InferenceExperimentConfig(
+                inference_ckpt_path=dummy_ckpt_file,
+                pl_trainer_args={"profiler": "simple"},
+                profiler={"enabled": True},
+            )
+
+    @pytest.mark.parametrize(
+        "per_sample_clipping, pl_trainer_args, conflicts",
+        [
+            (True, {"gradient_clip_val": _CLIP_VAL}, True),
+            (True, {"gradient_clip_algorithm": "norm"}, True),
+            (
+                False,
+                {"gradient_clip_val": _CLIP_VAL, "gradient_clip_algorithm": "norm"},
+                False,
+            ),
+            (False, {"gradient_clip_val": _CLIP_VAL + 1}, True),
+            (False, {"gradient_clip_algorithm": "value"}, True),
+        ],
+    )
+    def test_training_gradient_clipping_conflict(
+        self, tmp_path, per_sample_clipping, pl_trainer_args, conflicts
+    ):
+        expt_config = self._training_config(
+            tmp_path,
+            pl_trainer_args,
+            {"per_sample_clipping": per_sample_clipping, "clip_val": self._CLIP_VAL},
+        )
+        if conflicts:
+            with pytest.raises(ValueError, match="conflicts with the settings implied"):
+                TrainingExperimentRunner(expt_config)
+        else:
+            TrainingExperimentRunner(expt_config)
+
+    @pytest.mark.parametrize("per_sample_clipping", [True, False])
+    def test_dumped_training_config_reloads(self, tmp_path, per_sample_clipping):
+        """The config dumped after the runner rewrites gradient clipping (as in
+        the wandb runner.json) can be loaded again."""
+        runner = TrainingExperimentRunner(
+            self._training_config(
+                tmp_path,
+                {},
+                {
+                    "per_sample_clipping": per_sample_clipping,
+                    "clip_val": self._CLIP_VAL,
+                },
+            )
+        )
+        dumped = runner.experiment_config.model_dump_json()
+        TrainingExperimentRunner(TrainingExperimentConfig.model_validate_json(dumped))
+
+    def test_training_without_distributed_sampler_rejected(self, tmp_path):
+        with pytest.raises(ValueError, match="use_distributed_sampler"):
+            self._training_config(tmp_path, {"use_distributed_sampler": False})
+
+    def test_inference_without_distributed_sampler_passed_through(
+        self, dummy_ckpt_file
+    ):
+        kwargs = self._pl_trainer_kwargs(
+            dummy_ckpt_file, {"use_distributed_sampler": False}
+        )
+        assert kwargs["use_distributed_sampler"] is False
+
+    @pytest.mark.parametrize("devices", [-1, 0])
+    def test_non_positive_devices_rejected(self, devices):
+        with pytest.raises(ValueError, match="positive number of devices"):
+            PlTrainerArgs(devices=devices)
+
+    @pytest.mark.parametrize("devices", ["auto", [0, 1]])
+    def test_non_int_devices_rejected(self, devices):
+        with pytest.raises(ValueError, match="devices"):
+            PlTrainerArgs.model_validate({"devices": devices})
+
+    @pytest.mark.parametrize("devices", [1, 8])
+    def test_positive_devices_passed_through(self, dummy_ckpt_file, devices):
+        kwargs = self._pl_trainer_kwargs(dummy_ckpt_file, {"devices": devices})
+        assert kwargs["devices"] == devices
 
 
 class DummyWandbExperiment:
@@ -571,62 +843,240 @@ _FLAG_RESOLUTION_CASES = [
 ]
 
 
+@pytest.fixture
+def invoke_predict(tmp_path, monkeypatch, minimal_query_json):
+    """Run `run_openfold predict` with the runner mocked.
+
+    Returns the click result and the mocked runner class.
+    """
+    # predict also loads $OPENFOLD_CACHE/runner.yml
+    monkeypatch.setenv("OPENFOLD_CACHE", str(tmp_path / "cache"))
+
+    def invoke(runner_args: dict[str, Any] | None, args: Sequence[str]):
+        cli_args = ["predict", "--query-json", str(minimal_query_json), *args]
+        if runner_args is not None:
+            runner_yaml_path = tmp_path / "runner.yml"
+            runner_yaml_path.write_text(yaml.safe_dump(runner_args))
+            cli_args += ["--runner-yaml", str(runner_yaml_path)]
+        with patch(
+            "openfold3.entry_points.experiment_runner.InferenceExperimentRunner"
+        ) as mock_runner_class:
+            result = CliRunner().invoke(run_openfold.cli, cli_args)
+        return result, mock_runner_class
+
+    return invoke
+
+
+@pytest.fixture
+def resolve_predict_config(invoke_predict, dummy_ckpt_file):
+    """Run `run_openfold predict` with the runner mocked and return the resolved config.
+
+    Going through the CLI checks the click defaults as well as the merge.
+    """
+
+    def resolve(
+        runner_args: dict[str, Any] | None = None, args: Sequence[str] = ()
+    ) -> InferenceExperimentConfig:
+        result, mock_runner_class = invoke_predict(
+            runner_args, ["--inference-ckpt-path", str(dummy_ckpt_file), *args]
+        )
+        assert result.exit_code == 0, f"{result.output}\n{result.exception!r}"
+        return mock_runner_class.call_args.args[0]
+
+    return resolve
+
+
 class TestInferenceCommandLineSettings:
     @pytest.mark.parametrize("setting", ["use_templates", "use_msa_server"])
     @pytest.mark.parametrize("case", _FLAG_RESOLUTION_CASES)
-    def test_cli_and_yaml_resolution(self, setting, case, tmp_path, dummy_ckpt_file):
+    def test_cli_and_yaml_resolution(self, setting, case, resolve_predict_config):
         """CLI arg (when provided) overrides yaml; otherwise yaml/config default wins."""
-        runner_args = {}
+        runner_args = None
         if case.yaml is not None:
-            test_yaml_file = tmp_path / "runner.yml"
-            test_yaml_file.write_text(
-                textwrap.dedent(f"""\
-                    experiment_settings:
-                        {setting}: {str(case.yaml).lower()}
-                    """)
-            )
-            runner_args = config_utils.load_yaml(test_yaml_file)
+            runner_args = {"experiment_settings": {setting: case.yaml}}
+        args = []
+        if case.cli is not None:
+            args = [f"--{setting}", str(case.cli)]
 
-        expt_config = InferenceExperimentConfig(
-            inference_ckpt_path=dummy_ckpt_file, **runner_args
+        expt_config = resolve_predict_config(runner_args, args)
+
+        assert getattr(expt_config.experiment_settings, setting) is case.expected
+
+    # The CLI arg wins when provided; otherwise the yaml value; otherwise the
+    # predict default ("high").
+    @pytest.mark.parametrize(
+        ("yaml_value", "use_tf32", "expected"),
+        [
+            pytest.param(None, None, "high", id="yaml_unset+cli_omitted->high"),
+            pytest.param(None, "True", "high", id="yaml_unset+cli_true->high"),
+            pytest.param(None, "False", "highest", id="yaml_unset+cli_false->highest"),
+            pytest.param(
+                "highest", None, "highest", id="yaml_highest+cli_omitted->highest"
+            ),
+            pytest.param("highest", "True", "high", id="yaml_highest+cli_true->high"),
+            pytest.param(
+                "highest", "False", "highest", id="yaml_highest+cli_false->highest"
+            ),
+            pytest.param(
+                "medium", None, "medium", id="yaml_medium+cli_omitted->medium"
+            ),
+            pytest.param("medium", "True", "high", id="yaml_medium+cli_true->high"),
+            pytest.param(
+                "medium", "False", "highest", id="yaml_medium+cli_false->highest"
+            ),
+        ],
+    )
+    def test_use_tf32_and_yaml_precision_resolution(
+        self, yaml_value, use_tf32, expected, resolve_predict_config
+    ):
+        """``--use_tf32`` (when given) overrides the yaml precision."""
+        runner_args = None
+        if yaml_value is not None:
+            runner_args = {"experiment_settings": {"fp32_matmul_precision": yaml_value}}
+        args = [] if use_tf32 is None else ["--use_tf32", use_tf32]
+
+        expt_config = resolve_predict_config(runner_args, args)
+
+        assert expt_config.experiment_settings.fp32_matmul_precision == expected
+
+    @pytest.mark.parametrize(
+        "yaml_seeds",
+        [
+            pytest.param(None, id="unset"),
+            pytest.param({"seeds": [7, 8]}, id="list"),
+            pytest.param({"seeds": 7, "num_seeds": 2}, id="int"),
+        ],
+    )
+    def test_num_model_seeds_replaces_yaml_seeds(
+        self, yaml_seeds, resolve_predict_config
+    ):
+        runner_args = None
+        if yaml_seeds is not None:
+            runner_args = {"experiment_settings": yaml_seeds}
+
+        expt_config = resolve_predict_config(runner_args, ["--num_model_seeds", "3"])
+
+        # Generated from the start seed 42
+        expected_seeds = [2746317213, 1181241943, 958682846]
+        assert expt_config.experiment_settings.seeds == expected_seeds
+        # Without an explicit data_seed, it follows the first model seed
+        assert expt_config.data_module_args.data_seed == expected_seeds[0]
+
+    def test_num_model_seeds_keeps_explicit_data_seed(self, resolve_predict_config):
+        expt_config = resolve_predict_config(
+            {"data_module_args": {"data_seed": 42}}, ["--num_model_seeds", "3"]
         )
 
-        cli_kwargs = {} if case.cli is None else {setting: case.cli}
-        expt_runner = InferenceExperimentRunner(expt_config, **cli_kwargs)
+        assert expt_config.data_module_args.data_seed == 42
 
-        assert getattr(expt_runner, setting) is case.expected
+    def test_num_diffusion_samples_merges_with_yaml_model_update(
+        self, resolve_predict_config
+    ):
+        runner_args = {
+            "model_update": {
+                "custom": {"architecture": {"shared": {"num_recycles": 1}}}
+            }
+        }
 
-    def test_seeding_from_num_seeds(self, dummy_ckpt_file):
-        expt_config = InferenceExperimentConfig(inference_ckpt_path=dummy_ckpt_file)
-        num_seeds = 7
-        expt_runner = InferenceExperimentRunner(expt_config, num_model_seeds=num_seeds)
-        assert len(expt_runner.seeds) == num_seeds
-        msa_settings = expt_config.msa_computation_settings
-        assert msa_settings.saved_output_directory == (
-            expt_runner.output_dir / "msas" / msa_settings.run_directory_name
+        expt_config = resolve_predict_config(
+            runner_args, ["--num_diffusion_samples", "17"]
         )
 
-    def test_output_override_controls_default_intermediate_paths(
+        assert expt_config.model_update.presets == ["predict"]
+        shared = expt_config.model_update.custom["architecture"]["shared"]
+        assert shared == {
+            "num_recycles": 1,
+            "diffusion": {"no_full_rollout_samples": 17},
+        }
+
+    def test_output_dir_overrides_yaml(self, tmp_path, resolve_predict_config):
+        expt_config = resolve_predict_config(
+            {"experiment_settings": {"output_dir": str(tmp_path / "from_yaml")}},
+            ["--output-dir", str(tmp_path / "from_cli")],
+        )
+
+        assert expt_config.experiment_settings.output_dir == tmp_path / "from_cli"
+
+    def test_ckpt_path_from_yaml(self, dummy_ckpt_file, invoke_predict):
+        """With no checkpoint option, the runner yaml's path is used."""
+        result, mock_runner_class = invoke_predict(
+            {"inference_ckpt_path": str(dummy_ckpt_file)}, []
+        )
+
+        assert result.exit_code == 0, f"{result.output}\n{result.exception!r}"
+        expt_config = mock_runner_class.call_args.args[0]
+        assert expt_config.inference_ckpt_path == dummy_ckpt_file
+
+    def test_ckpt_name_replaces_yaml_path(self, dummy_ckpt_file, invoke_predict):
+        """`--inference-ckpt-name` overrides runner yaml's path."""
+        result, _ = invoke_predict(
+            {"inference_ckpt_path": str(dummy_ckpt_file)},
+            ["--inference-ckpt-name", "not-a-checkpoint"],
+        )
+
+        assert result.exit_code != 0
+        assert "not found in checkpoint registry" in str(result.exception)
+
+    def test_ckpt_path_replaces_yaml_name(self, dummy_ckpt_file, invoke_predict):
+        result, mock_runner_class = invoke_predict(
+            {"inference_ckpt_name": "not-a-checkpoint"},
+            ["--inference-ckpt-path", str(dummy_ckpt_file)],
+        )
+
+        assert result.exit_code == 0, f"{result.output}\n{result.exception!r}"
+        expt_config = mock_runner_class.call_args.args[0]
+        assert expt_config.inference_ckpt_path == dummy_ckpt_file
+        assert expt_config.inference_ckpt_name is None
+
+    def test_ckpt_path_and_name_options_exclusive(
+        self, dummy_ckpt_file, invoke_predict
+    ):
+        result, _ = invoke_predict(
+            None,
+            [
+                "--inference-ckpt-path",
+                str(dummy_ckpt_file),
+                "--inference-ckpt-name",
+                "not-a-checkpoint",
+            ],
+        )
+
+        assert result.exit_code != 0
+        assert "not both" in str(result.exception)
+
+    def test_default_runner_yaml_path_not_taken_from_yaml(
+        self, tmp_path, resolve_predict_config
+    ):
+        """user_default_runner_yaml_path records the default runner yaml that
+        was actually loaded. A value specified in the input runner yaml is not
+        used and shouldn't be recorded in the config dump."""
+        expt_config = resolve_predict_config(
+            {"user_default_runner_yaml_path": str(tmp_path / "runner.yml")}
+        )
+
+        assert expt_config.user_default_runner_yaml_path is None
+
+    def test_runner_places_intermediates_under_output_dir(
         self, tmp_path, dummy_ckpt_file
     ):
-        original_output = tmp_path / "original"
-        overridden_output = tmp_path / "overridden"
+        """The runner points the MSA and template outputs at `output_dir`."""
+        output_dir = tmp_path / "output"
         expt_config = InferenceExperimentConfig(
             inference_ckpt_path=dummy_ckpt_file,
             experiment_settings={
-                "output_dir": original_output,
+                "output_dir": output_dir,
                 "use_templates": True,
             },
         )
 
-        InferenceExperimentRunner(
-            expt_config,
-            output_dir=overridden_output,
-        )
+        # The runner's constructor sets these paths in expt_config
+        InferenceExperimentRunner(expt_config)
 
         msa_settings = expt_config.msa_computation_settings
-        intermediate_root = overridden_output / "openfold3_intermediates"
-        assert expt_config.experiment_settings.output_dir == overridden_output
+        intermediate_root = output_dir / "openfold3_intermediates"
+        assert msa_settings.saved_output_directory == (
+            output_dir / "msas" / msa_settings.run_directory_name
+        )
         assert msa_settings.workspace_directory.parent == (
             intermediate_root / "colabfold_msas"
         )
@@ -637,14 +1087,11 @@ class TestInferenceCommandLineSettings:
         assert not intermediate_root.exists()
 
     def test_runner_preserves_explicit_template_output(self, tmp_path, dummy_ckpt_file):
-        original_output = tmp_path / "original"
-        explicit_template_output = (
-            original_output / "openfold3_intermediates" / "template_data"
-        )
+        explicit_template_output = tmp_path / "template_data"
         expt_config = InferenceExperimentConfig(
             inference_ckpt_path=dummy_ckpt_file,
             experiment_settings={
-                "output_dir": original_output,
+                "output_dir": tmp_path / "output",
                 "use_templates": True,
             },
             template_preprocessor_settings={
@@ -652,10 +1099,7 @@ class TestInferenceCommandLineSettings:
             },
         )
 
-        runner = InferenceExperimentRunner(
-            expt_config,
-            output_dir=tmp_path / "overridden",
-        )
+        runner = InferenceExperimentRunner(expt_config)
 
         template_settings = expt_config.template_preprocessor_settings
         assert template_settings.output_directory == explicit_template_output
@@ -849,6 +1293,36 @@ class TestInferenceCommandLineSettings:
         )
         assert expt_config.experiment_settings.seeds == [17, 101]
 
+    def test_num_seeds_generates_from_starting_seed(self, dummy_ckpt_file):
+        expt_config = InferenceExperimentConfig(
+            inference_ckpt_path=dummy_ckpt_file,
+            experiment_settings={"seeds": 7, "num_seeds": 3},
+        )
+        # Note that random.randint isn't actually guaranteed stable, so a new
+        # Python version could break this, but that would also be a problem for
+        # reproducibility in general, so we want to check it.
+        expected_seeds = [647892279, 2795742288, 2301595691]
+        assert expt_config.experiment_settings.seeds == expected_seeds
+
+    @pytest.mark.parametrize(
+        ("experiment_settings", "error"),
+        [
+            pytest.param(
+                {"seeds": [7, 8], "num_seeds": 3}, "num_seeds", id="list_and_num_seeds"
+            ),
+            pytest.param({"num_seeds": 3}, "num_seeds", id="num_seeds_only"),
+            pytest.param({"seeds": 7}, "num_seeds isn't set", id="int_only"),
+        ],
+    )
+    def test_inconsistent_seed_settings_rejected(
+        self, experiment_settings, error, dummy_ckpt_file
+    ):
+        with pytest.raises(ValidationError, match=error):
+            InferenceExperimentConfig(
+                inference_ckpt_path=dummy_ckpt_file,
+                experiment_settings=experiment_settings,
+            )
+
     @pytest.mark.parametrize(
         "data_seed, model_seed, expected_data_seed", [(114, 42, 114), (None, 123, 123)]
     )
@@ -884,12 +1358,56 @@ class TestInferenceCommandLineSettings:
         assert expt_config.data_module_args.data_seed == expected_data_seed
 
 
+class TestTrainingCommandLineSettings:
+    @staticmethod
+    def _resolve_train_config(tmp_path, args):
+        """Run `run_openfold train` with the runner mocked and return its config."""
+        runner_args = {
+            "experiment_settings": {"output_dir": str(tmp_path / "output")},
+            "dataset_paths": {},
+            "dataset_configs": {},
+        }
+        runner_yaml = tmp_path / "runner.yml"
+        runner_yaml.write_text(yaml.safe_dump(runner_args))
+        with patch(
+            "openfold3.entry_points.experiment_runner.TrainingExperimentRunner"
+        ) as mock_runner_class:
+            result = CliRunner().invoke(
+                run_openfold.cli,
+                ["train", "--runner-yaml", str(runner_yaml), *args],
+            )
+        assert result.exit_code == 0, f"{result.output}\n{result.exception!r}"
+        return mock_runner_class.call_args.args[0]
+
+    def test_seed_sets_unset_data_seed(self, tmp_path):
+        expt_config = self._resolve_train_config(tmp_path, ["--seed", "5"])
+        assert expt_config.experiment_settings.seed == 5
+        assert expt_config.data_module_args.data_seed == 5
+
+    def test_all_overrides(self, tmp_path):
+        expt_config = self._resolve_train_config(
+            tmp_path, ["--seed", "5", "--data_seed", "6", "--use_tf32", "true"]
+        )
+        assert expt_config.experiment_settings.seed == 5
+        assert expt_config.data_module_args.data_seed == 6
+        assert expt_config.experiment_settings.fp32_matmul_precision == "high"
+
+
 class TestInferenceCheckpointLoading:
     def test_inference_ckpt_path_respects_user_defined(self, dummy_ckpt_file):
         expt_config = InferenceExperimentConfig.model_validate(
             {"inference_ckpt_path": dummy_ckpt_file}
         )
         assert expt_config.inference_ckpt_path == dummy_ckpt_file
+
+    def test_inference_ckpt_path_and_name_exclusive(self, dummy_ckpt_file):
+        with pytest.raises(ValidationError, match="not both"):
+            InferenceExperimentConfig.model_validate(
+                {
+                    "inference_ckpt_path": dummy_ckpt_file,
+                    "inference_ckpt_name": DEFAULT_CHECKPOINT_NAME,
+                }
+            )
 
     def test_inference_ckpt_path_finds_default_ckpt_with_cache_name(self, tmp_path):
         expected_ckpt_path = (
@@ -1045,19 +1563,29 @@ class TestRemoveQuerySetDuplicates:
 
         experiment_config = InferenceExperimentConfig.model_validate(
             {
-                "experiment_settings": {"seeds": [42, 43]},
+                "experiment_settings": {
+                    "seeds": [42, 43],
+                    "output_dir": dummy_output_path,
+                },
                 "inference_ckpt_path": dummy_ckpt_file,
+                "model_update": {
+                    "custom": {
+                        "architecture": {
+                            "shared": {"diffusion": {"no_full_rollout_samples": 2}}
+                        }
+                    }
+                },
             }
         )
-        expt_runner = InferenceExperimentRunner(
-            experiment_config, num_diffusion_samples=2, output_dir=dummy_output_path
-        )
+        expt_runner = InferenceExperimentRunner(experiment_config)
 
         deduplicated_set = expt_runner.remove_completed_queries_from_query_set(
             input_query_set
         )
 
         assert set(deduplicated_set.queries.keys()) == set(["query_2", "query_3"])
+        # query_2 is partially completed: only its missing seed is re-predicted
+        assert expt_runner.skip_datapoints == [("query_2", 42)]
 
 
 class TestUserDefaultRunnerYaml:
@@ -1162,22 +1690,6 @@ class TestUserDefaultRunnerYaml:
 
 
 class TestSetupOpenFold:
-    @pytest.fixture(autouse=True)
-    def _isolate_environment(self):
-        """Restore os.environ after each test in this class.
-
-        ``setup_openfold.main`` sets ``OPENFOLD_CACHE`` on the process so the rest
-        of the run resolves parameters from the chosen cache. That is fine for a
-        CLI, but in a test session it outlives the test: later tests then resolve
-        ``get_default_checkpoint_dir()`` to this test's tmp_path, find the dummy
-        checkpoint seeded there, and fail in ``torch.load`` with
-        "pickle data was truncated" rather than skipping. Under ``pytest -n auto``
-        only the worker that happened to run this class is affected, which made it
-        look intermittent and environment-specific.
-        """
-        with patch.dict(os.environ, {}, clear=False):
-            yield
-
     @pytest.fixture(autouse=True)
     def _stub_ccd_freshness_check(self):
         """Keep these tests off the network and away from the installed CCD.
