@@ -514,11 +514,26 @@ output directory. Each run writes its `template_metadata.sqlite` and converted
 alignments there, replacing those of an earlier run, so runs that share an explicitly
 set directory must not run at the same time.
 
-OpenFold creates these directories only when needed. If `cleanup_msa_dir` is
-`true`, it removes the default template directory, which the run created and owns,
-after normal completion or a handled error. An explicitly set
-`template_preprocessor_settings.output_directory` is never removed. A process or node
-crash may leave intermediate directories under the output directory.
+OpenFold creates these directories only when needed. After normal completion or a
+handled error, it removes the default template directory, which the run created and
+owns, if `cleanup_msa_dir` is `true`, unless
+`template_preprocessor_settings.save_template_data` is `true`. `save_template_data`
+takes precedence. An explicitly set `template_preprocessor_settings.output_directory` is
+never removed. A process or node crash may leave intermediate directories under the
+output directory.
+
+To rerun a saved `inference_query_set.json`, leave the JSON unedited and pass
+`--use-msa-server false`. It names the MSAs and template alignments of the original run,
+so these files must still exist (for ColabFold results, `save_openfold_outputs: true`,
+the default). The templates are selected again from the alignments, and their structures
+are downloaded again. To rerun without downloads, keep the template data of the original
+run (`save_template_data: true`) and read its structures:
+
+```yaml
+template_preprocessor_settings:
+  structure_directory: <original template output directory>/template_structures
+  fetch_missing_structures: false
+```
 
 You can turn off either output in `runner.yml`:
 

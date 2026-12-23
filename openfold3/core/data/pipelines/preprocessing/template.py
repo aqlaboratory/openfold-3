@@ -144,6 +144,9 @@ class TemplatePreprocessorSettings(BaseModel):
         output_directory (Path | None):
             Directory for the template files of a run. Defaults to a temporary
             directory, which an inference run replaces with its own output directory.
+        save_template_data (bool):
+            Whether to keep the default template directory of an inference run after
+            the run. Takes precedence over ``cleanup_msa_dir``.
         structure_array_directory (Path | None):
             Directory of preparsed template structure arrays. At inference: the
             structure arrays of the global metadata index, read only. For
@@ -191,6 +194,7 @@ class TemplatePreprocessorSettings(BaseModel):
     structure_directory: Path | None = None
     structure_file_format: str = "cif"
     output_directory: Path | None = None
+    save_template_data: bool = False
 
     structure_array_directory: Path | None = None
 

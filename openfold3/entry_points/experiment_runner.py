@@ -49,6 +49,7 @@ from openfold3.core.data.framework.data_module import (
 )
 from openfold3.core.runners.writer import OF3OutputWriter
 from openfold3.core.utils.callbacks import (
+    LogExperimentConfig,
     LogInferenceQuerySet,
     MemorySnapshot,
     PredictTimer,
@@ -895,6 +896,7 @@ class InferenceExperimentRunner(ExperimentRunner):
                 ),
                 PredictTimer(self.output_dir),
                 LogInferenceQuerySet(self.output_dir),
+                LogExperimentConfig(self.output_dir, self.experiment_config),
             ]
         )
         return _callbacks
@@ -948,7 +950,7 @@ class InferenceExperimentRunner(ExperimentRunner):
         """Remove the template directory created by this run."""
         template_settings = self.experiment_config.template_preprocessor_settings
         path = template_settings._run_owned_output_directory
-        if path is None:
+        if path is None or template_settings.save_template_data:
             return
         with contextlib.suppress(FileNotFoundError):
             shutil.rmtree(path)

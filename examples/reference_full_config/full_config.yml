@@ -186,5 +186,6 @@ template_preprocessor_settings:
   structure_directory: null
   structure_file_format: cif
   output_directory: null
+  save_template_data: false
   structure_array_directory: null  # the structure arrays of metadata_path
   ccd_file_path: null

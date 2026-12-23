@@ -101,7 +101,7 @@ query_A	2xyz_C	71.4	14	4	0	5	18	75	88	2e-03	22.3
 
 The chain IDs in column 2 are read as **label** chain IDs (`label_asym_id`). The hit tables of the Colabfold server name author chain IDs; they are remapped to label chain IDs when the server's results are written.
 
-Since `m8` files contain no alignments, each hit's chain sequence is taken from its structure and aligned to the query with Kalign when the inference inputs are prepared. The result is written as an alignment under `<output_directory>/template_alignments/` and used from then on; the query file and the logged query set keep the `.m8` path. With an explicitly set `output_directory`, the converted alignments are kept after the run; the default template directory, which an inference run creates for itself, is removed after the run when `cleanup_msa_dir` is `true` (see {ref}`Saving MSA outputs <34-saving-msa-outputs>`).
+Since `m8` files contain no alignments, each hit's chain sequence is taken from its structure and aligned to the query with Kalign when the inference inputs are prepared. The result is written as an alignment under `<output_directory>/template_alignments/` and used from then on; the query file and the logged query set keep the `.m8` path. With an explicitly set `output_directory`, the converted alignments are kept after the run; the default template directory, which an inference run creates for itself, is removed after the run when `cleanup_msa_dir` is `true`, unless `save_template_data` is `true` (see {ref}`Saving MSA outputs <34-saving-msa-outputs>`).
 
 ### 1.2. Template Structure File Format (Alignment-Based Mode)
 
