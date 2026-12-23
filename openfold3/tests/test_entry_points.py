@@ -1586,6 +1586,8 @@ class TestRemoveQuerySetDuplicates:
         )
 
         assert set(deduplicated_set.queries.keys()) == set(["query_2", "query_3"])
+        # query_2 is partially completed: only its missing seed is re-predicted
+        assert expt_runner.skip_datapoints == [("query_2", 42)]
 
 
 class TestUserDefaultRunnerYaml:

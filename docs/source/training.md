@@ -18,7 +18,6 @@ pixi run -e openfold3-cuda12 pytest openfold3/tests/test_training_full.py
 
 The mini training set has no template alignment store or template metadata index, so the training test trains without templates. Its generated runner yaml still sets the removed `template_cache_directory`, which the test strips; loading that yaml directly fails with an error naming the template fields to set instead (see {ref}`Template data <training-template-data>`).
 
-
 ## 2. Download the Dataset
 
 The pre-processed PDB training dataset is hosted on AWS S3. Download it using the AWS CLI:
@@ -29,6 +28,7 @@ aws s3 sync s3://openfold3-data/pdb_training_set/ /shared/openfold3/pdb_training
 ```
 
 (training-template-data)=
+
 ### 2.1 Template Data
 
 The download does not include the template data used for training: a CCD SQLite, the template structure arrays with their metadata index, and the PDB alignment store. Build them, in this order, from an mmCIF mirror of the PDB, the matching `components.cif`, and the template alignments (hmmsearch/hmmalign output against `pdb_seqres.txt`, one `<alignment_representative_id>/hmm_output.sto` per representative):
@@ -72,7 +72,7 @@ Here's a minimal configuration for single-GPU training:
 ```yaml
 experiment_settings:
   mode: train
-  output_dir: ./test_train_output 
+  output_dir: ./test_train_output
   restart_checkpoint_path: last
 
 data_module_args:
@@ -98,7 +98,7 @@ checkpoint_config:
   save_top_k: -1
 
 model_update:
-  presets: 
+  presets:
     - train
   custom:
     architecture:
@@ -145,7 +145,7 @@ dataset_configs:
 dataset_paths:
   weighted-pdb:
     alignments_directory: none
-    alignment_db_directory: none 
+    alignment_db_directory: none
     alignment_array_directory: /shared/openfold3/pdb_training_set/alignment_arrays
     dataset_cache_file: /shared/openfold3/pdb_training_set/dataset_caches/training_cache_with_templates.json
     target_structures_directory: /shared/openfold3/pdb_training_set/preprocessed_pdb_data/standard/structure_files
@@ -160,7 +160,7 @@ dataset_paths:
 
   val-weighted-pdb:
     alignments_directory: none
-    alignment_db_directory: none 
+    alignment_db_directory: none
     alignment_array_directory: /shared/openfold3/pdb_training_set/alignment_arrays
     dataset_cache_file: /shared/openfold3/pdb_training_set/dataset_caches/validation_cache_with_templates.json
     target_structures_directory: /shared/openfold3/pdb_training_set/preprocessed_pdb_data/standard/structure_files
@@ -177,6 +177,7 @@ dataset_paths:
 The template fields are described in the {ref}`configuration reference <full-ref-training-dataset-paths>`; the template selection settings of each dataset (`config.template`) in {ref}`Template Settings <full-ref-template-settings>`. `template_cache_directory` was removed: a config that still sets it, to any value, fails to load.
 
 For example configurations for all stages of training, please see [examples/training_yamls/](https://github.com/aqlaboratory/openfold-3/tree/main/examples/training_yamls):
+
 - `initial_training.yml`: Standard initial training configuration
 - `finetune_1.yml`: Fine-tuning stage 1 configuration
 - `finetune_2.yml`: Fine-tuning stage 2 configuration
@@ -281,13 +282,13 @@ experiment_settings:
   restart_checkpoint_path: /path/to/pretrained.ckpt
 ```
 
-### 7.2 Inferencing on fine-tuning checkpoints 
+### 7.2 Inferencing on fine-tuning checkpoints
 
 The checkpoints are generated in a format that's not compatible with torch.load. You'll see this error
 
-> _pickle.UnpicklingError: Weights only load failed. This file can still be loaded, to do so you have two options, do those steps only if you trust the source of the checkpoint. 
+> \_pickle.UnpicklingError: Weights only load failed. This file can still be loaded, to do so you have two options, do those steps only if you trust the source of the checkpoint.
 
-You can run a small utility script to get a functional checkpoint 
+You can run a small utility script to get a functional checkpoint
 
 ```bash
 python scripts/dev/convert_ckpt_to_ema_only.py <wandb_id>/checkpoints/<epoch>-<step_num>.ckpt inference.ckpt
