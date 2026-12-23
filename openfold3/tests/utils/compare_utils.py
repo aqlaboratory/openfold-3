@@ -13,7 +13,6 @@
 # limitations under the License.
 
 import functools
-import importlib
 
 import pytest
 import torch
@@ -22,6 +21,7 @@ from openfold3.core.kernels.cueq_utils import (
     is_cuequivariance_available,
     is_cuequivariance_installed,
 )
+from openfold3.core.kernels.triton_utils import is_triton_installed
 
 
 def skip_if_rocm():
@@ -92,8 +92,7 @@ def skip_unless_cueq_installed():
 
 
 def skip_unless_triton_installed():
-    triton_is_installed = importlib.util.find_spec("triton") is not None
-    return pytest.mark.skipif(not triton_is_installed, reason="Requires Triton")
+    return pytest.mark.skipif(not is_triton_installed(), reason="Requires Triton")
 
 
 #: Accelerator backends the suite knows how to detect. ``cuda`` and ``rocm`` are both
