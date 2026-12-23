@@ -31,6 +31,7 @@ import multiprocessing as mp
 import os
 import re
 import threading
+import traceback
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
@@ -166,7 +167,7 @@ def effective_max_hits(template: TemplateSettings) -> int:
 
 
 def m8_override_key(path: Path, query_sequence: str) -> str:
-    """Key of the converted alignment of a hit table in ``run_alignment_paths``."""
+    """Key of an alignment or hit table in ``run_alignment_paths``."""
     return f"{Path(path).resolve()}|seq-{get_sequence_hash(query_sequence.upper())}"
 
 
@@ -225,8 +226,8 @@ class InferenceTemplateJob:
 
 @dataclasses.dataclass(slots=True)
 class PrepareJobResult:
-    """The outcome of one preparation job (picklable); ``report`` is None if the
-    alignment could not be scanned, which the job logs itself."""
+    """The outcome of one preparation job (picklable); ``report`` is None if there
+    is nothing to report."""
 
     key: str
     status: str
@@ -1037,35 +1038,58 @@ def _scan_job(
             ctx.reader.close()
 
 
-def _hit_report(ctx: _JobCtx, status: str) -> TemplateHitReport | None:
-    """What became of the hits of a job's alignment; None if it was not scanned."""
-    if status == "no_alignment_rows":
-        return TemplateHitReport(n_selected=0, dropped={}, n_hits=0)
-    if status not in ("ok", "timeout_partial") or ctx.state is None:
-        return None
+def _hit_report(ctx: _JobCtx, *, timeout: int | None) -> TemplateHitReport | None:
+    """What became of the hits of a job's alignment, scanned to the end or until
+    ``timeout`` seconds were over; None if no hit was examined."""
+    n_selected, dropped, n_hits, n_realigned = 0, Counter[DropReason](), None, 0
     assert ctx.meta is not None  # set by _run_job
-    n_selected, dropped = count_hits(ctx.state, ctx.meta.cutoff)
-    n_hits: int | None
-    if isinstance(ctx.reader, M8HitRowReader):
-        dropped += ctx.reader.dropped
-        n_hits = ctx.reader.n_hits
-    else:
-        n_hits = len(ctx.state.evals) if ctx.state.exhausted else None
-        # The filter checks the structure before the date: the date is the reason
-        # that providing the structure would not change
-        n_recent = ctx.meta.n_unavailable_after_cutoff
-        dropped += Counter({SkipReason.AFTER_CUTOFF: n_recent})
-        dropped -= Counter({RejectReason.NO_STRUCTURE: n_recent})
+    # A job can time out before the scan starts
+    if ctx.state is not None:
+        n_selected, dropped = count_hits(ctx.state, ctx.meta.cutoff)
+        n_realigned = ctx.state.n_realigned
+        if isinstance(ctx.reader, M8HitRowReader):
+            dropped += ctx.reader.dropped
+            n_hits = ctx.reader.n_hits
+        else:
+            n_hits = len(ctx.state.evals) if ctx.state.exhausted else None
+            # The filter checks the structure before the date: the date is the reason
+            # that providing the structure would not change
+            n_recent = ctx.meta.n_unavailable_after_cutoff
+            dropped += Counter({SkipReason.AFTER_CUTOFF: n_recent})
+            dropped -= Counter({RejectReason.NO_STRUCTURE: n_recent})
+    problem = None
+    if ctx.state is not None and ctx.state.truncated_at is not None:
+        problem = (
+            f"the file is broken from hit row {ctx.state.truncated_at} on; the rows "
+            "before it are used"
+        )
+    if timeout is not None:
+        problem = (
+            f"stopped after {timeout} s, keeping what was found before; raise "
+            "template_preprocessor_settings.preprocess_timeout to search further"
+        )
     report = TemplateHitReport(
         n_selected=n_selected,
         dropped=dict(dropped),
         n_hits=n_hits,
-        n_realigned=ctx.state.n_realigned,
+        n_realigned=n_realigned,
         resolve_limit=ctx.meta.budget if ctx.meta.budget_spent else None,
-        timed_out=status == "timeout_partial",
+        problem=problem,
+        timed_out=timeout is not None,
     )
     # Without a hit examined (no templates wanted) there is nothing to report
     return report if report.n_examined or n_hits == 0 or report.timed_out else None
+
+
+def _failed_report(problem: str, trace: str | None = None) -> TemplateHitReport:
+    return TemplateHitReport(
+        n_selected=0,
+        dropped={},
+        n_hits=None,
+        problem=problem,
+        failed=True,
+        traceback=trace,
+    )
 
 
 def _run_job(
@@ -1106,6 +1130,7 @@ def _run_job(
         ctx.meta = PrepareMetadataIndex(
             global_, resolver, tps.max_prepare_resolves, cutoff, ctx
         )
+        report = None
         try:
             func_timeout(
                 tps.preprocess_timeout,
@@ -1117,19 +1142,22 @@ def _run_job(
             status = "timeout_partial"
         except _NoAlignmentRows:
             status = "no_alignment_rows"
+            report = TemplateHitReport(n_selected=0, dropped={}, n_hits=0)
         except QueryMismatchError as e:
             status = "query_mismatch"
-            logger.warning(
-                f"Template alignment {job.path} was not computed for this query "
-                f"sequence ({e}); its chains get no templates. Rerun the template "
-                "search for the sequence."
+            detail = str(e).removeprefix(f"{job.path}: ")
+            report = _failed_report(
+                f"not computed for this query sequence ({detail}); rerun the template "
+                "search for the sequence"
             )
         except AlignmentReadError as e:
             status = "alignment_error"
-            logger.warning(f"Template alignment {job.path} cannot be read: {e}")
-        except Exception:
+            report = _failed_report(f"the file cannot be read: {e}")
+        except Exception as e:
             status = "error"
-            logger.exception(f"Template preparation of {job.path} failed")
+            report = _failed_report(
+                f"unexpected error: {type(e).__name__}: {e}", traceback.format_exc()
+            )
 
         # After a timeout the job's thread may still run: nothing it does from here
         # on is kept
@@ -1139,16 +1167,11 @@ def _run_job(
             is_m8 = isinstance(ctx.reader, M8HitRowReader)
             rows = list(ctx.reader.built_rows) if is_m8 else []
             label_named_hit = ctx.reader.label_named_hit() if is_m8 else None
-            report = _hit_report(ctx, status)
-        if status == "timeout_partial":
-            kept = f"{len(records)} template chain records"
-            if job.kind == "m8":
-                kept += f" and {len(rows)} hit table rows"
-            logger.warning(
-                f"Template preparation of {job.path} stopped after "
-                f"{tps.preprocess_timeout} s; the {kept} found before are kept. Raise "
-                "template_preprocessor_settings.preprocess_timeout to search further"
-            )
+            if status in ("ok", "timeout_partial"):
+                timed_out = status == "timeout_partial"
+                report = _hit_report(
+                    ctx, timeout=tps.preprocess_timeout if timed_out else None
+                )
     finally:
         if global_ is not None:
             global_.close()
@@ -1300,14 +1323,14 @@ def prepare_inference_template_inputs(
                     is_m8=job.kind == "m8",
                     cutoff=cutoff,
                 )
-            if job.kind != "m8":
+            # An alignment known to be unusable is not tried again at getitem
+            if job.kind != "m8" and result.status not in (
+                "query_mismatch",
+                "alignment_error",
+            ):
                 continue
             normalised = result.normalised_path
-            if normalised is None and result.status != "no_alignment_rows":
-                logger.warning(
-                    f"No templates from hit table {job.path} ({result.status})"
-                )
-            # Chains of the job may name copies of the hit table at other paths
+            # Chains of the job may name copies of the file at other paths
             for path in dict.fromkeys(job.paths):
                 tps.run_alignment_paths[m8_override_key(path, job.query_sequence)] = (
                     None if normalised is None else str(normalised)
@@ -1328,26 +1351,19 @@ def chain_template_input(
     chain: Chain, tps: TemplatePreprocessorSettings
 ) -> ChainTemplateInput | None:
     """The template input of a query chain at getitem (after prepare_data), or None
-    if it has no template source or its hit table gave no templates."""
+    if it has no template source or its alignment was found unusable."""
     if chain.molecule_type not in tps.moltypes:
         return None
     query_sequence = (chain.sequence or "").upper()
     if chain.template_alignment_file_path is not None:
         path = Path(chain.template_alignment_file_path).resolve()
-        if path.name.endswith(M8_SUFFIX):
-            key = m8_override_key(path, query_sequence)
-            if key not in tps.run_alignment_paths:
-                # Not prepared: the reader rejects the file (alignment_error)
-                return ChainTemplateInput(
-                    alignment_key=str(path), query_sequence=query_sequence
-                )
-            converted = tps.run_alignment_paths[key]
-            if converted is None:
-                return None
-            path = Path(converted)
-        return ChainTemplateInput(
-            alignment_key=str(path), query_sequence=query_sequence
+        # A hit table that was not prepared is rejected by the reader
+        prepared = tps.run_alignment_paths.get(
+            m8_override_key(path, query_sequence), str(path)
         )
+        if prepared is None:
+            return None
+        return ChainTemplateInput(alignment_key=prepared, query_sequence=query_sequence)
     if chain.template_cif_paths:
         return ChainTemplateInput(
             alignment_key=None,

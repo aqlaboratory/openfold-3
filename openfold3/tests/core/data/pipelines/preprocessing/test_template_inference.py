@@ -1244,6 +1244,8 @@ def _prepare_report(query_set, tps, caplog, template=TEMPLATE) -> tuple[int, str
     with caplog.at_level(logging.INFO, logger=ti.logger.name):
         prepare_inference_template_inputs(query_set, template, tps)
     (report,) = _reports(caplog)
+    # Everything there is to say about the alignment is in the report
+    assert len([r for r in caplog.records if r.name == ti.logger.name]) == 1
     return report
 
 
@@ -1381,6 +1383,76 @@ def test_report_of_a_timeout_does_not_claim_a_finished_search(
     assert text.startswith(
         "No templates found before the time limit for chains A, B of query q"
     )
+    assert f"  Problem: stopped after {tps.preprocess_timeout} s, " in text
+
+
+def test_report_of_another_query_replaces_the_warning_at_getitem(
+    template_dataset, tmp_path, caplog
+):
+    query_set = _query_set(
+        _alignment(template_dataset, tmp_path), sequence=TRAINING_QUERY[:-1] + "A"
+    )
+    tps = _tps(tmp_path, structure_directory=template_dataset.mmcif_directory)
+
+    level, text = _prepare_report(query_set, tps, caplog)
+
+    assert level == logging.WARNING
+    assert text.startswith(
+        "No templates for chains A, B of query q: the alignment could not be used."
+    )
+    assert "  Problem: not computed for this query sequence (" in text
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        _, features = _getitem(query_set, tps, template_dataset.ccd_path)
+    assert (features["template_restype"].numpy() == GAP).all()
+    assert "cannot be used" not in caplog.text
+
+
+def test_report_of_an_unreadable_hit_table(template_dataset, tmp_path, caplog):
+    m8 = tmp_path / "hits.m8"
+    m8.write_text("101\t1abc_A\t0.5\n")
+    tps = _tps(tmp_path, structure_directory=template_dataset.mmcif_directory)
+
+    level, text = _prepare_report(_query_set(m8), tps, caplog)
+
+    assert level == logging.WARNING
+    assert "  Problem: the file cannot be read: " in text
+    assert "3 columns, not 12 or 13" in text
+
+
+def test_report_of_an_unexpected_error_has_its_traceback(
+    template_dataset, tmp_path, caplog
+):
+    query_set = _query_set(_alignment(template_dataset, tmp_path))
+    tps = _tps(tmp_path, structure_directory=template_dataset.mmcif_directory)
+    with patch.object(ti, "new_rep_scan_state", side_effect=RuntimeError("boom")):
+        level, text = _prepare_report(query_set, tps, caplog)
+
+    assert level == logging.ERROR
+    assert "  Problem: unexpected error: RuntimeError: boom\n" in text
+    assert "Traceback (most recent call last)" in text
+
+
+def test_report_of_a_broken_file_keeps_the_rows_before(
+    template_dataset, tmp_path, caplog
+):
+    open_reader = ti.open_alignment_reader
+
+    def open_broken(source, *, settings):
+        reader = open_reader(source, settings=settings)
+        produce = reader._produce
+        reader._produce = lambda n: (produce(n)[0], "truncated")
+        return reader
+
+    query_set = _query_set(_alignment(template_dataset, tmp_path, ("1abc", "2def")))
+    tps = _tps(tmp_path, structure_directory=template_dataset.mmcif_directory)
+    with patch.object(ti, "open_alignment_reader", open_broken):
+        level, text = _prepare_report(query_set, tps, caplog)
+
+    assert level == logging.WARNING
+    assert "2 selected from the first 2 of 2 hits" in text
+    assert "  Problem: the file is broken from hit row 3 on; " in text
 
 
 def test_report_is_logged_once_per_alignment_and_sequence(

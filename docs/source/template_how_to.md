@@ -205,7 +205,9 @@ No templates for chains A, B of query my_query: none of the 37 hits could be use
 
 `Source` is either the ColabFold search of this run or a file given in the query; the hit table of an earlier ColabFold search, reused through `template_alignment_file_path`, is a file given in the query. It also tells whether OpenFold3 aligned any hits itself with Kalign.
 
-If templates are selected, the same message is logged at the `INFO` level, with the number of selected templates.
+A `Problem` line is added, also as a warning, if the file could not be used or the search did not finish: the alignment was made for another query sequence, the file cannot be read or is broken partway, or the search ran out of time (`preprocess_timeout`). An unexpected error is logged with its traceback.
+
+If templates are selected and there was no problem, the same message is logged at the `INFO` level, with the number of selected templates.
 
 (23-cif-direct-templates)=
 

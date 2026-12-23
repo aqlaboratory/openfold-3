@@ -74,7 +74,10 @@ class TemplateHitReport:
 
     ``n_hits`` is None if the scan stopped before the end of the alignment.
     ``dropped`` counts the dropped hits by reason. ``resolve_limit`` is the limit on
-    resolved structures if the scan reached it.
+    resolved structures if the scan reached it. ``problem`` says what kept the scan
+    from reading the whole alignment; the hits read before it are used, unless it
+    ``failed``.
+    ``traceback`` is that of an unexpected error.
     """
 
     n_selected: int
@@ -82,7 +85,10 @@ class TemplateHitReport:
     n_hits: int | None
     n_realigned: int = 0
     resolve_limit: int | None = None
+    problem: str | None = None
+    failed: bool = False
     timed_out: bool = False
+    traceback: str | None = None
 
     @property
     def n_examined(self) -> int:
@@ -137,6 +143,8 @@ def _headline(report: TemplateHitReport, chains: str) -> str:
         )
     if total == 0:
         return f"No templates for {chains}: the alignment has no hits."
+    if report.failed:
+        return f"No templates for {chains}: the alignment could not be used."
     if report.timed_out:
         return (
             f"No templates found before the time limit for {chains}: none of the "
@@ -147,9 +155,19 @@ def _headline(report: TemplateHitReport, chains: str) -> str:
     return f"No templates for {chains}: none of the {examined} hits could be used."
 
 
+def _level(report: TemplateHitReport) -> int:
+    if report.traceback is not None:
+        return logging.ERROR
+    if report.problem is not None or (report.n_selected == 0 and report.n_hits != 0):
+        return logging.WARNING
+    return logging.INFO
+
+
 def _source(
     report: TemplateHitReport, *, origin: TemplateAlignmentOrigin, is_m8: bool
 ) -> str:
+    if report.failed:
+        return str(origin)
     if is_m8:
         return f"{origin}; hits aligned to the query by OpenFold3 with Kalign"
     source = f"{origin}; hits aligned as in the file"
@@ -184,8 +202,9 @@ def log_hit_report(
     is_m8: bool,
     cutoff: date | None,
 ) -> None:
-    """Logs the outcome of an alignment: a warning if it had hits and none could be
-    used, else at info level.
+    """Logs the outcome of an alignment, in one message: an error with its traceback
+    if the scan failed unexpectedly, a warning if there was another problem or the
+    alignment had hits and none could be used, else at info level.
 
     Args:
         logger: The logger to write to.
@@ -199,6 +218,8 @@ def log_hit_report(
     lines = [_headline(report, _chains_label(chains)), f"  Alignment: {path}"]
     source = _source(report, origin=origin, is_m8=is_m8)
     lines.append(f"  Source: {source}")
+    if report.problem is not None:
+        lines.append(f"  Problem: {report.problem}")
     if report.dropped:
         lines.append(f"  Dropped: {_dropped(report.dropped, cutoff)}")
     if report.resolve_limit is not None:
@@ -207,5 +228,6 @@ def log_hit_report(
             "template_preprocessor_settings.max_prepare_resolves "
             f"({report.resolve_limit}) was reached"
         )
-    failed = report.n_selected == 0 and report.n_hits != 0
-    logger.log(logging.WARNING if failed else logging.INFO, "%s", "\n".join(lines))
+    if report.traceback is not None:
+        lines.append(report.traceback.rstrip())
+    logger.log(_level(report), "%s", "\n".join(lines))
