@@ -24,6 +24,7 @@ import torch
 from lightning_fabric.utilities.rank_zero import (
     rank_zero_only,
 )
+from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -331,13 +332,17 @@ class LogInferenceQuerySet(pl.Callback):
 class LogExperimentConfig(pl.Callback):
     """Record the experiment config with the template settings preprocessing used."""
 
-    def __init__(self, output_dir: Path, experiment_config):
+    def __init__(self, output_dir: Path, experiment_config: BaseModel) -> None:
         self.output_dir = output_dir
         self.experiment_config = experiment_config
 
     @rank_zero_only
-    def on_predict_start(self, trainer, pl_module):
-        used = trainer.datamodule.inference_config.template_preprocessor_settings
+    def on_predict_start(
+        self, trainer: pl.Trainer, pl_module: pl.LightningModule
+    ) -> None:
+        # Lightning sets Trainer.datamodule at run time without declaring it
+        datamodule = trainer.datamodule  # type: ignore[attr-defined]
+        used = datamodule.inference_config.template_preprocessor_settings
         config = self.experiment_config.model_copy(
             update={"template_preprocessor_settings": used}
         )
