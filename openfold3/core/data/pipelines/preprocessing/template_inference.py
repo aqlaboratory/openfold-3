@@ -753,9 +753,11 @@ class M8HitRowReader:
     """Reads an m8 hit table as alignment rows, one per read, for the scan at
     prepare_data.
 
-    Each hit (``<pdb>_<label chain>``) is looked up, resolving its structure if
-    needed, and aligned to the query with Kalign; hits that cannot be built are
-    skipped. ``built_rows`` keeps the built rows in table (stable e-value) order.
+    Each hit (``<pdb>_<author chain>``, as ColabFold names them) is looked up in the
+    metadata index by author chain ID, resolving its structure if needed, and
+    aligned to the query with Kalign; hits that cannot be built are skipped. The
+    index's record names the label chain whose structure is used. ``built_rows``
+    keeps the built rows in table (stable e-value) order.
     """
 
     def __init__(
@@ -793,23 +795,10 @@ class M8HitRowReader:
         self.n_hits = len(self._hits)
         self._next = 0
 
-    def _lookup(self, pdb_id: str, chain_id: str) -> TemplateChainMetadata | None:
-        record = self.metadata.get_by_label_chain(pdb_id, chain_id)
-        if record is None:
-            return None
-        # Rows are read back by author chain: it must lead to the same chain
-        by_author = self.metadata.get_by_author_chain(pdb_id, record.auth_chain_id)
-        if by_author is None or (by_author.pdb_id, by_author.label_chain_id) != (
-            record.pdb_id,
-            record.label_chain_id,
-        ):
-            return None
-        return record
-
     def _build_row(self, hit: tuple[str, ...]) -> tuple[str, str, bytes] | None:
         if len(hit) != 2:
             return None
-        record = self._lookup(hit[0].lower(), hit[1])
+        record = self.metadata.get_by_author_chain(hit[0].lower(), hit[1])
         if record is None or not _available(record):
             return None
         return kalign_hit_row(self.query_sequence, record)
