@@ -205,9 +205,13 @@ def _walk(aligned: bytes) -> tuple[np.ndarray, np.ndarray]:
 
 
 def query_to_hit_mapping(
-    aligned: bytes, hit: HitDescription, structure_sequence: bytes
+    aligned: bytes,
+    hit: HitDescription,
+    structure_sequence: bytes,
+    on_realigned: Callable[[], None] | None = None,
 ) -> np.ndarray:
     """0-based ``(query index, structure index)`` pairs of a hit row in A3M form.
+    ``on_realigned`` is called if the hit was realigned to the structure.
 
     Uppercase letters pair a query column with the next hit residue (``start..end``
     of the seqres sequence). The hit index is shifted by ``start - 1`` when the
@@ -229,6 +233,8 @@ def query_to_hit_mapping(
         hit_to_structure[pairs[:, 0]] = pairs[:, 1]
         structure_index = hit_to_structure[hit_index]
         paired = structure_index >= 0
+        if on_realigned is not None:
+            on_realigned()
         return np.stack([query_index[paired], structure_index[paired]], axis=1)
     return np.stack([query_index, hit_index + offset], axis=1)
 
@@ -278,7 +284,8 @@ class RepScanState:
     Position ``i`` of ``rows`` and ``evals`` is hit row ``i + 1``. A row is dropped
     (None) once it is rejected or fully evaluated; its eval is None (not evaluated),
     the evaluation so far, or the reject reason. ``nbytes`` estimates the memory
-    held. Valid against one metadata index only.
+    held; ``n_realigned`` counts the rows realigned to their structure. Valid against
+    one metadata index only.
     """
 
     source: AlignmentSource
@@ -291,6 +298,7 @@ class RepScanState:
     rows: list[HitRow | None]
     evals: list[RowEvaluation | RejectReason | None]
     nbytes: int
+    n_realigned: int = 0
 
 
 def new_rep_scan_state(
@@ -502,8 +510,14 @@ class TemplateHitFilter:
         md = cast(TemplateChainMetadata, e.metadata)
         L = state.n_match_columns
         settings = self.settings
+
+        def count_realigned() -> None:
+            state.n_realigned += 1
+
         try:
-            pairs = query_to_hit_mapping(row.aligned, e.hit, md.sequence_bytes)
+            pairs = query_to_hit_mapping(
+                row.aligned, e.hit, md.sequence_bytes, count_realigned
+            )
         except TemplateMappingError as err:
             # A systematic realignment failure would otherwise show only as
             # missing templates

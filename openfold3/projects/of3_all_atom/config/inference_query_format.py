@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import warnings
+from enum import StrEnum
 from typing import Annotated, Any, NamedTuple
 
 from pydantic import (
@@ -20,6 +21,7 @@ from pydantic import (
     BeforeValidator,
     DirectoryPath,
     FilePath,
+    PrivateAttr,
     field_serializer,
     field_validator,
     model_validator,
@@ -38,6 +40,13 @@ from openfold3.core.data.resources.residues import (
 
 #: Template CIF files a chain can give with named chains, at most
 MAX_NAMED_TEMPLATE_CIFS = 4
+
+
+class TemplateAlignmentOrigin(StrEnum):
+    """Where a chain's template alignment comes from, as worded in log messages."""
+
+    QUERY = "file given in the query"
+    COLABFOLD = "ColabFold search in this run"
 
 
 # Definition for Bonds
@@ -110,6 +119,11 @@ class Chain(BaseModel):
     ) = None
     sdf_file_path: FilePath | None = None
     cyclic: bool = False
+    # Set by the step of a run that writes template_alignment_file_path; not saved, so
+    # a query file that names the alignment of an earlier run counts as given
+    _template_alignment_origin: TemplateAlignmentOrigin = PrivateAttr(
+        default=TemplateAlignmentOrigin.QUERY
+    )
 
     @model_validator(mode="before")
     @classmethod

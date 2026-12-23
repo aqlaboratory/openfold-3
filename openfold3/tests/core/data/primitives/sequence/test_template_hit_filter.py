@@ -183,9 +183,9 @@ def mapped():
     calls = []
     real = thf.query_to_hit_mapping
 
-    def spy(aligned, hit, structure_sequence):
+    def spy(aligned, hit, structure_sequence, *args):
         calls.append(hit.pdb_id)
-        return real(aligned, hit, structure_sequence)
+        return real(aligned, hit, structure_sequence, *args)
 
     with patch.object(thf, "query_to_hit_mapping", spy):
         yield calls
@@ -579,11 +579,11 @@ def test_unexpected_row_error_rejects_only_that_row(caplog):
     real = thf.query_to_hit_mapping
     calls = []
 
-    def explode(aligned, hit, structure_sequence):
+    def explode(aligned, hit, structure_sequence, *args):
         calls.append(hit.pdb_id)
         if hit.pdb_id in ("1abc", "2abc"):
             raise RuntimeError("boom")
-        return real(aligned, hit, structure_sequence)
+        return real(aligned, hit, structure_sequence, *args)
 
     filt = _filter()
     with (

@@ -44,6 +44,7 @@ from openfold3.core.data.primitives.sequence.hash import get_sequence_hash
 from openfold3.core.data.resources.residues import MoleculeType
 from openfold3.projects.of3_all_atom.config.inference_query_format import (
     InferenceQuerySet,
+    TemplateAlignmentOrigin,
 )
 
 logger = logging.getLogger(__name__)
@@ -1048,6 +1049,7 @@ def add_msa_paths_to_iqs(
                             stacklevel=2,
                         )
                     chain.template_alignment_file_path = template_alignment_file_path
+                    chain._template_alignment_origin = TemplateAlignmentOrigin.COLABFOLD
 
     return inference_query_set
 

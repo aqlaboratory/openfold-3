@@ -171,7 +171,7 @@ class TemplatePreprocessorSettings(BaseModel):
         run_alignment_paths (dict[str, str | None]):
             Set while preparing inference inputs: the template alignment written for
             each input alignment that is read in a converted form, or None if none was
-            written.
+            written or the input alignment cannot be used.
     """
 
     model_config = PydanticConfigDict(extra="forbid")

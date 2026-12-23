@@ -54,6 +54,7 @@ from openfold3.projects.of3_all_atom.config.dataset_configs import (
 )
 from openfold3.projects.of3_all_atom.config.inference_query_format import (
     InferenceQuerySet,
+    TemplateAlignmentOrigin,
 )
 
 _MOCK_QUERY_TARGET = (
@@ -652,6 +653,31 @@ class TestColabFoldQueryRunner:
                     f"{chain.chain_ids} of query {query_name} when template file "
                     f"is empty, but got {chain.template_alignment_file_path}"
                 )
+
+    def test_chain_records_that_colabfold_wrote_its_hit_table(self, tmp_path):
+        """The origin tells the table of this run from one given in the query, so it
+        is not saved with the query set."""
+        query_set = self._construct_monomer_query("TESTSEQUENCE")
+        mapper = collect_colabfold_msa_data(query_set)
+        (rep_id,) = mapper.rep_id_to_seq
+        main_msa = tmp_path / "main" / f"{rep_id}.npz"
+        hit_table = tmp_path / "template" / str(rep_id) / "colabfold_template.m8"
+        for path in (main_msa, hit_table):
+            path.parent.mkdir(parents=True)
+            path.touch()
+
+        query_set = add_msa_paths_to_iqs(query_set, mapper, tmp_path)
+
+        def origins(query_set):
+            return [
+                (c.template_alignment_file_path, c._template_alignment_origin)
+                for query in query_set.queries.values()
+                for c in query.chains
+            ]
+
+        assert origins(query_set) == [(hit_table, TemplateAlignmentOrigin.COLABFOLD)]
+        saved = InferenceQuerySet.model_validate_json(query_set.model_dump_json())
+        assert origins(saved) == [(hit_table, TemplateAlignmentOrigin.QUERY)]
 
     @patch(_MOCK_QUERY_TARGET)
     def test_preprocess_rejects_an_existing_workspace(self, mock_query, tmp_path):
