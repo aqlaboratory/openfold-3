@@ -23,12 +23,18 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import date
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from openfold3.core.data.primitives.sequence.template_hit_filter import (
     EvalStage,
     RejectReason,
     RepScanState,
 )
+
+if TYPE_CHECKING:
+    from openfold3.projects.of3_all_atom.config.inference_query_format import (
+        TemplateAlignmentOrigin,
+    )
 
 #: Drop reasons of hits that no check rejects
 AFTER_CUTOFF = "after_cutoff"
@@ -131,10 +137,9 @@ def _headline(report: TemplateHitReport, chains: str) -> str:
     return f"No templates for {chains}: none of the {examined} hits could be used."
 
 
-def _source(report: TemplateHitReport, *, from_colabfold: bool, is_m8: bool) -> str:
-    origin = (
-        "ColabFold search in this run" if from_colabfold else "file given in the query"
-    )
+def _source(
+    report: TemplateHitReport, *, origin: TemplateAlignmentOrigin, is_m8: bool
+) -> str:
     if is_m8:
         return f"{origin}; hits aligned to the query by OpenFold3 with Kalign"
     source = f"{origin}; hits aligned as in the file"
@@ -165,7 +170,7 @@ def log_hit_report(
     *,
     chains: Mapping[str, Sequence[str]],
     path: Path,
-    from_colabfold: bool,
+    origin: TemplateAlignmentOrigin,
     is_m8: bool,
     cutoff: date | None,
 ) -> None:
@@ -177,12 +182,12 @@ def log_hit_report(
         report: The outcome of the scan.
         chains: The chain IDs using the alignment, by query name.
         path: The alignment or hit table.
-        from_colabfold: Whether this run's ColabFold search wrote the file.
+        origin: Where the file comes from.
         is_m8: Whether the file is a hit table, which has no alignments.
         cutoff: The release date cutoff of the scan.
     """
     lines = [_headline(report, _chains_label(chains)), f"  Alignment: {path}"]
-    source = _source(report, from_colabfold=from_colabfold, is_m8=is_m8)
+    source = _source(report, origin=origin, is_m8=is_m8)
     lines.append(f"  Source: {source}")
     if report.dropped:
         lines.append(f"  Dropped: {_dropped(report.dropped, cutoff)}")

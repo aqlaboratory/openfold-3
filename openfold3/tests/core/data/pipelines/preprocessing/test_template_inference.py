@@ -69,6 +69,7 @@ from openfold3.projects.of3_all_atom.config.dataset_configs import (
 )
 from openfold3.projects.of3_all_atom.config.inference_query_format import (
     InferenceQuerySet,
+    TemplateAlignmentOrigin,
 )
 from openfold3.tests.utils.template_helpers import (
     TRAINING_QUERY,
@@ -1300,7 +1301,8 @@ def test_report_counts_hit_table_rows_that_cannot_be_built(
 
 def test_report_names_a_colabfold_search(template_dataset, tmp_path, caplog):
     query_set = _query_set(_m8(tmp_path / "hits.m8", ["1abc_A", "1abc_A"]))
-    query_set.queries["q"].chains[0]._template_alignment_from_colabfold = True
+    (chain,) = query_set.queries["q"].chains
+    chain._template_alignment_origin = TemplateAlignmentOrigin.COLABFOLD
     tps = _tps(tmp_path, structure_directory=template_dataset.mmcif_directory)
 
     level, text = _prepare_report(query_set, tps, caplog)

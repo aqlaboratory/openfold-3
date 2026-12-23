@@ -126,6 +126,7 @@ if TYPE_CHECKING:
     from openfold3.projects.of3_all_atom.config.inference_query_format import (
         Chain,
         InferenceQuerySet,
+        TemplateAlignmentOrigin,
     )
 
 logger = logging.getLogger(__name__)
@@ -209,8 +210,7 @@ class InferenceTemplateJob:
 
     ``key`` is ``seq-<sequence hash>.aln-<file content hash>``; ``paths`` are the
     resolved paths by which the chains sharing the job name the file and ``chains``
-    their chain IDs by query name. ``from_colabfold`` is whether this run's ColabFold
-    search wrote ``path``.
+    their chain IDs by query name. ``origin`` is where ``path`` comes from.
     """
 
     key: str
@@ -219,7 +219,7 @@ class InferenceTemplateJob:
     query_sequence: str
     paths: list[Path]
     chains: dict[str, list[str]]
-    from_colabfold: bool
+    origin: TemplateAlignmentOrigin
 
 
 @dataclasses.dataclass(slots=True)
@@ -366,7 +366,7 @@ def collect_inference_template_jobs(
                 query_sequence,
                 paths=[],
                 chains={},
-                from_colabfold=chain._template_alignment_from_colabfold,
+                origin=chain._template_alignment_origin,
             )
         jobs[key].paths.append(path)
         jobs[key].chains.setdefault(query_name, []).extend(chain.chain_ids)
@@ -1295,7 +1295,7 @@ def prepare_inference_template_inputs(
                     result.report,
                     chains=job.chains,
                     path=job.path,
-                    from_colabfold=job.from_colabfold,
+                    origin=job.origin,
                     is_m8=job.kind == "m8",
                     cutoff=cutoff,
                 )
