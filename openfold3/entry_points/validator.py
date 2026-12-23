@@ -680,3 +680,53 @@ class InferenceExperimentConfig(ExperimentConfig):
             )
 
         return self
+
+
+class AlignMsaServerConfig(BaseModel):
+    """Settings for the ``align-msa-server`` command."""
+
+    model_config = PydanticConfigDict(extra="forbid")
+    msa_computation_settings: MsaComputationSettings = Field(
+        default_factory=MsaComputationSettings
+    )
+    template_preprocessor_settings: TemplatePreprocessorSettings = Field(
+        default_factory=TemplatePreprocessorSettings
+    )
+
+    @classmethod
+    def from_config_dict(
+        cls,
+        raw_config: dict[str, Any] | None,
+        output_dir: Path,
+        *,
+        use_templates: bool = True,
+    ) -> Self:
+        """Build settings from a structured or legacy flat MSA YAML dict."""
+        data = dict(raw_config or {})
+        section_keys = {"msa_computation_settings", "template_preprocessor_settings"}
+        if data and not any(key in data for key in section_keys):
+            data = {"msa_computation_settings": data}
+
+        msa_dict = dict(data.get("msa_computation_settings") or {})
+        configured_output = msa_dict.get("msa_output_directory")
+        if configured_output is not None and Path(configured_output) != output_dir:
+            raise ValueError(
+                f"Output directory mismatch: CLI argument '{output_dir}' "
+                f"vs settings file '{configured_output}'. Please ensure they match "
+                "or omit 'msa_output_directory' from your settings file."
+            )
+        msa_dict["msa_output_directory"] = output_dir
+        data["msa_computation_settings"] = msa_dict
+
+        if use_templates:
+            template_dict = dict(data.get("template_preprocessor_settings") or {})
+            if template_dict.get("output_directory") is None:
+                template_dict["output_directory"] = output_dir / "templates"
+            data["template_preprocessor_settings"] = template_dict
+        else:
+            data.pop("template_preprocessor_settings", None)
+
+        config = cls.model_validate(data)
+        config.msa_computation_settings.save_openfold_outputs = True
+        config.msa_computation_settings.set_saved_output_root(output_dir)
+        return config

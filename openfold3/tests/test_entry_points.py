@@ -1221,38 +1221,55 @@ class TestInferenceCommandLineSettings:
 
         assert sentinel.read_text() == "active"
 
-    @pytest.mark.parametrize("fails", [False, True])
-    def test_align_msa_server_always_cleans_its_workspace(
-        self, tmp_path, minimal_query_json, fails
+    @staticmethod
+    def _invoke_align_msa_server(
+        query_json: Path,
+        output_dir: Path,
+        extra_args: Sequence[str] = (),
+        *,
+        failure_stage: str | None = None,
     ):
-        output_dir = tmp_path / "alignments"
-        system_tmp = tmp_path / "system-tmp"
-        system_tmp.mkdir()
-        settings_yaml = tmp_path / "msa-settings.yml"
-        settings_yaml.write_text(f"msa_output_directory: {output_dir}\n")
-        workspaces = []
+        state: dict[str, Any] = {"workspaces": [], "template_configs": []}
 
-        def fake_preprocess(inference_query_set, compute_settings):
-            workspace = compute_settings.workspace_directory
-            workspaces.append(workspace)
+        def fake_preprocess(inference_query_set, compute_settings, use_templates=True):
+            state["msa_settings"] = compute_settings
+            state["use_templates"] = use_templates
+            state["workspaces"].append(compute_settings.workspace_directory)
             compute_settings.create_workspace()
-            if fails:
-                raise RuntimeError("failed")
-
-            compute_settings.saved_output_directory.mkdir(parents=True, exist_ok=True)
+            if failure_stage == "msa":
+                raise RuntimeError("msa failed")
             saved_msa = compute_settings.saved_output_directory / "main/alignment.a3m"
-            saved_msa.parent.mkdir(parents=True)
+            saved_msa.parent.mkdir(parents=True, exist_ok=True)
             saved_msa.write_text(">query\nTEST")
             inference_query_set.queries["query"].chains[0].main_msa_file_paths = [
                 saved_msa
             ]
             return inference_query_set
 
+        class FakeTemplatePreprocessor:
+            def __init__(self, input_set, config):
+                self.input_set = input_set
+                self.config = config
+                state["template_configs"].append(config)
+
+            def __call__(self):
+                if failure_stage == "template":
+                    raise RuntimeError("template failed")
+                cache_entry = self.config.cache_directory / "cached_template.npz"
+                cache_entry.parent.mkdir(parents=True, exist_ok=True)
+                cache_entry.write_bytes(b"npz")
+                chain = self.input_set.queries["query"].chains[0]
+                chain.template_alignment_file_path = cache_entry
+                chain.template_entry_chain_ids = ["1abc_A"]
+
         with (
-            patch.object(tempfile, "gettempdir", return_value=str(system_tmp)),
             patch(
                 "openfold3.core.data.tools.colabfold_msa_server.preprocess_colabfold_msas",
                 side_effect=fake_preprocess,
+            ),
+            patch(
+                "openfold3.core.data.pipelines.preprocessing.template.TemplatePreprocessor",
+                FakeTemplatePreprocessor,
             ),
         ):
             result = CliRunner().invoke(
@@ -1260,24 +1277,128 @@ class TestInferenceCommandLineSettings:
                 [
                     "align-msa-server",
                     "--query-json",
-                    str(minimal_query_json),
+                    str(query_json),
                     "--output-dir",
                     str(output_dir),
-                    "--msa-computation-settings-yaml",
-                    str(settings_yaml),
+                    *extra_args,
                 ],
             )
+        return result, state
 
-        assert result.exit_code == (1 if fails else 0)
-        assert workspaces and not workspaces[0].exists()
-        assert workspaces[0].parent == (
+    @pytest.mark.parametrize("failure_stage", [None, "msa", "template"])
+    def test_align_msa_server_always_cleans_its_workspace(
+        self, tmp_path, minimal_query_json, failure_stage
+    ):
+        output_dir = tmp_path / "alignments"
+        system_tmp = tmp_path / "system-tmp"
+        system_tmp.mkdir()
+        settings_yaml = tmp_path / "msa-settings.yml"
+        settings_yaml.write_text(f"msa_output_directory: {output_dir}\n")
+
+        with patch.object(tempfile, "gettempdir", return_value=str(system_tmp)):
+            result, state = self._invoke_align_msa_server(
+                minimal_query_json,
+                output_dir,
+                ["--msa-template-computation-settings-yaml", str(settings_yaml)],
+                failure_stage=failure_stage,
+            )
+
+        assert result.exit_code == (0 if failure_stage is None else 1)
+        assert state["use_templates"] is True
+        assert state["workspaces"] and not state["workspaces"][0].exists()
+        assert state["workspaces"][0].parent == (
             output_dir / "openfold3_intermediates" / "colabfold_msas"
         )
         assert not list(system_tmp.glob("of3-of-*"))
-        if not fails:
+        if failure_stage != "msa":
+            assert state["template_configs"][0].output_directory == (
+                output_dir / "templates"
+            )
+        if failure_stage is None:
             saved_query = InferenceQuerySet.from_json(output_dir / "query_msa.json")
             for chain in saved_query.queries["query"].chains:
                 assert all(path.exists() for path in chain.main_msa_file_paths)
+                assert chain.template_alignment_file_path.exists()
+                assert chain.template_entry_chain_ids == ["1abc_A"]
+
+    def test_align_msa_server_no_use_templates(self, tmp_path, minimal_query_json):
+        output_dir = tmp_path / "alignments"
+        unused_template_dir = tmp_path / "should_not_exist"
+        settings_yaml = tmp_path / "align-settings.yml"
+        settings_yaml.write_text(
+            yaml.safe_dump(
+                {
+                    "template_preprocessor_settings": {
+                        "output_directory": str(unused_template_dir),
+                    }
+                }
+            )
+        )
+        result, state = self._invoke_align_msa_server(
+            minimal_query_json,
+            output_dir,
+            [
+                "--no-use-templates",
+                "--msa-computation-settings-yaml",
+                str(settings_yaml),
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert state["use_templates"] is False
+        assert state["template_configs"] == []
+        assert not (output_dir / "templates").exists()
+        assert not unused_template_dir.exists()
+
+    def test_align_msa_server_applies_settings_yaml(self, tmp_path, minimal_query_json):
+        output_dir = tmp_path / "alignments"
+        custom_template_dir = tmp_path / "custom_templates"
+        settings_yaml = tmp_path / "align-settings.yml"
+        settings_yaml.write_text(
+            yaml.safe_dump(
+                {
+                    "msa_computation_settings": {
+                        "msa_file_format": "a3m",
+                        "server_user_agent": "custom-agent",
+                    },
+                    "template_preprocessor_settings": {
+                        "max_templates": 7,
+                        "fetch_missing_structures": False,
+                        "output_directory": str(custom_template_dir),
+                    },
+                }
+            )
+        )
+
+        result, state = self._invoke_align_msa_server(
+            minimal_query_json,
+            output_dir,
+            ["--msa-template-computation-settings-yaml", str(settings_yaml)],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert state["msa_settings"].msa_file_format == "a3m"
+        assert state["msa_settings"].server_user_agent == "custom-agent"
+        assert state["template_configs"][0].max_templates == 7
+        assert state["template_configs"][0].fetch_missing_structures is False
+        assert state["template_configs"][0].output_directory == custom_template_dir
+
+    def test_align_msa_server_rejects_train_template_mode(
+        self, tmp_path, minimal_query_json
+    ):
+        settings_yaml = tmp_path / "train-mode.yml"
+        settings_yaml.write_text(
+            yaml.safe_dump({"template_preprocessor_settings": {"mode": "train"}})
+        )
+
+        result, _ = self._invoke_align_msa_server(
+            minimal_query_json,
+            tmp_path / "alignments",
+            ["--msa-template-computation-settings-yaml", str(settings_yaml)],
+        )
+
+        assert result.exit_code != 0
+        assert isinstance(result.exception, ValueError)
 
     def test_seeding_from_list(self, tmp_path, dummy_ckpt_file):
         test_yaml_str = textwrap.dedent("""\

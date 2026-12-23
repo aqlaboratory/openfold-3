@@ -331,38 +331,63 @@ def predict(
     "--output_dir",
     type=click.Path(exists=False, file_okay=False, dir_okay=True, path_type=Path),
     required=True,
-    help="Output directory for writing alignments",
+    help="Output directory for writing alignments and templates",
 )
 @click.option(
+    "--msa-template-computation-settings-yaml",
+    "--msa_template_computation_settings_yaml",
     "--msa-computation-settings-yaml",
     "--msa_computation_settings_yaml",
     type=click.Path(exists=True, file_okay=True, dir_okay=False, path_type=Path),
     required=False,
-    help="Yaml file to customize Colabfold MSA settings,"
-    " see MsaComputationSettings for options.",
+    help="Yaml file to customize ColabFold MSA and template preprocessing settings."
+    " Accepts msa_computation_settings and template_preprocessor_settings sections"
+    " (or a flat MsaComputationSettings yaml).",
+)
+@click.option(
+    "--use-templates/--no-use-templates",
+    "--use_templates/--no_use_templates",
+    default=True,
+    help="Whether to fetch and preprocess templates after MSA alignment.",
 )
 def align_msa_server(
     query_json: Path,
     output_dir: Path,
-    msa_computation_settings_yaml: Path | None = None,
+    msa_template_computation_settings_yaml: Path | None = None,
+    use_templates: bool = True,
 ):
-    """Generate ColabFold alignments without running model inference.
+    """Generate ColabFold alignments and templates without running model inference.
 
     Submit all queries for the job in one JSON file. The command writes a new
-    ``query_msa.json`` whose alignment paths point to files in ``output_dir``.
-    Server settings can be supplied with ``msa_computation_settings_yaml``.
+    ``query_msa.json`` whose alignment and template paths point to files in
+    ``output_dir``. Server and template settings can be supplied with
+    ``msa_template_computation_settings_yaml``.
     """
+    from openfold3.core.data.pipelines.preprocessing.template_inference import (
+        prepare_inference_template_inputs,
+    )
+    from openfold3.projects.of3_all_atom.config.dataset_config_components import (
+        InferenceTemplateSettings,
+    )
     from openfold3.core.data.tools.colabfold_msa_server import (
-        MsaComputationSettings,
         preprocess_colabfold_msas,
     )
+    from openfold3.entry_points.validator import AlignMsaServerConfig
     from openfold3.projects.of3_all_atom.config.inference_query_format import (
         InferenceQuerySet,
     )
 
-    msa_settings = MsaComputationSettings.from_config_with_cli_override(
-        output_dir, msa_computation_settings_yaml
+    logging.basicConfig(level=logging.INFO)
+
+    raw_config = (
+        config_utils.load_yaml(msa_template_computation_settings_yaml)
+        if msa_template_computation_settings_yaml
+        else None
     )
+    config = AlignMsaServerConfig.from_config_dict(
+        raw_config, output_dir, use_templates=use_templates
+    )
+    msa_settings = config.msa_computation_settings
     msa_settings._set_workspace_root(
         output_dir / "openfold3_intermediates" / "colabfold_msas"
     )
@@ -371,7 +396,16 @@ def align_msa_server(
         query_set = preprocess_colabfold_msas(
             inference_query_set=query_set,
             compute_settings=msa_settings,
+            use_templates=use_templates,
         )
+        if use_templates:
+            logger.info("Running template preprocessing...")
+            prepare_inference_template_inputs(
+                query_set=query_set,
+                template=InferenceTemplateSettings(),
+                tps=config.template_preprocessor_settings,
+            )
+            logger.info("Template preprocessing complete!")
 
         with open(output_dir / "query_msa.json", "w") as fp:
             fp.write(query_set.model_dump_json(indent=4))
