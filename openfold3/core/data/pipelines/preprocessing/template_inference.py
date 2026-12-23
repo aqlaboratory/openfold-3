@@ -83,7 +83,8 @@ from openfold3.core.data.pipelines.preprocessing.template import (
     TemplatePreprocessorSettings,
 )
 from openfold3.core.data.pipelines.preprocessing.template_report import (
-    AFTER_CUTOFF,
+    DropReason,
+    SkipReason,
     TemplateHitReport,
     count_hits,
     log_hit_report,
@@ -894,7 +895,7 @@ class M8HitRowReader:
         )
         self.n_match_columns = len(self.query_sequence)
         self.built_rows: list[tuple[str, str, bytes]] = []
-        self.dropped: Counter[str] = Counter()
+        self.dropped: Counter[DropReason] = Counter()
         self.rows_consumed = 0
         self.exhausted = False
         self.truncated_at: int | None = None
@@ -953,7 +954,7 @@ class M8HitRowReader:
             return self._label_named[0]
         return None
 
-    def _build_row(self, hit: M8Hit) -> tuple[str, str, bytes] | str:
+    def _build_row(self, hit: M8Hit) -> tuple[str, str, bytes] | DropReason:
         """The alignment row of a hit, or why it is dropped."""
         ids = hit.split_id()
         if ids is None:
@@ -966,7 +967,7 @@ class M8HitRowReader:
             too_recent = isinstance(
                 self.metadata, PrepareMetadataIndex
             ) and self.metadata.after_cutoff(record)
-            return AFTER_CUTOFF if too_recent else RejectReason.NO_STRUCTURE
+            return SkipReason.AFTER_CUTOFF if too_recent else RejectReason.NO_STRUCTURE
         row = kalign_hit_row(self.query_sequence, record)
         return RejectReason.MAPPING_ERROR if row is None else row
 
@@ -978,7 +979,7 @@ class M8HitRowReader:
             hit = self._hits[self._next]
             self._next += 1
             built = self._build_row(hit)
-            if isinstance(built, str):
+            if isinstance(built, DropReason):
                 self.dropped[built] += 1
             else:
                 self.built_rows.append(built)
@@ -1053,7 +1054,7 @@ def _hit_report(ctx: _JobCtx, status: str) -> TemplateHitReport | None:
         # The filter checks the structure before the date: the date is the reason
         # that providing the structure would not change
         n_recent = ctx.meta.n_unavailable_after_cutoff
-        dropped += Counter({AFTER_CUTOFF: n_recent})
+        dropped += Counter({SkipReason.AFTER_CUTOFF: n_recent})
         dropped -= Counter({RejectReason.NO_STRUCTURE: n_recent})
     report = TemplateHitReport(
         n_selected=n_selected,

@@ -22,6 +22,7 @@ import logging
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import date
+from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -36,9 +37,17 @@ if TYPE_CHECKING:
         TemplateAlignmentOrigin,
     )
 
-#: Drop reasons of hits that no check rejects
-AFTER_CUTOFF = "after_cutoff"
-DUPLICATE = "duplicate"
+
+class SkipReason(StrEnum):
+    """Why a usable hit was not selected. Unlike a ``RejectReason`` it depends on the
+    run's cutoff or on the other hits, so the filter does not store it."""
+
+    AFTER_CUTOFF = "after_cutoff"
+    DUPLICATE = "duplicate"
+
+
+#: Why a hit of an alignment is not among the selected ones
+DropReason = RejectReason | SkipReason
 
 REJECT_REASON_TEXT = {
     RejectReason.MALFORMED_ROW: "row cannot be read",
@@ -64,13 +73,12 @@ class TemplateHitReport:
     """The outcome of scanning one alignment (picklable).
 
     ``n_hits`` is None if the scan stopped before the end of the alignment.
-    ``dropped`` counts the dropped hits by ``RejectReason``, ``AFTER_CUTOFF`` or
-    ``DUPLICATE``. ``resolve_limit`` is the limit on resolved structures if the scan
-    reached it.
+    ``dropped`` counts the dropped hits by reason. ``resolve_limit`` is the limit on
+    resolved structures if the scan reached it.
     """
 
     n_selected: int
-    dropped: Mapping[str, int]
+    dropped: Mapping[DropReason, int]
     n_hits: int | None
     n_realigned: int = 0
     resolve_limit: int | None = None
@@ -81,10 +89,12 @@ class TemplateHitReport:
         return self.n_selected + sum(self.dropped.values())
 
 
-def count_hits(state: RepScanState, cutoff: date | None) -> tuple[int, Counter[str]]:
+def count_hits(
+    state: RepScanState, cutoff: date | None
+) -> tuple[int, Counter[DropReason]]:
     """The number of selected hits and the dropped ones by reason, of a state scanned
     once with ``cutoff``."""
-    dropped: Counter[str] = Counter()
+    dropped: Counter[DropReason] = Counter()
     selected: set[bytes | None] = set()
     # A copy: after a timeout the scan may still be running
     for e in list(state.evals):
@@ -94,14 +104,14 @@ def count_hits(state: RepScanState, cutoff: date | None) -> tuple[int, Counter[s
             dropped[e] += 1
         elif e.stage == EvalStage.FULL:
             if e.dedup_key in selected:
-                dropped[DUPLICATE] += 1
+                dropped[SkipReason.DUPLICATE] += 1
             selected.add(e.dedup_key)
         elif (
             cutoff is not None
             and e.metadata is not None
             and e.metadata.release_date > cutoff
         ):
-            dropped[AFTER_CUTOFF] += 1
+            dropped[SkipReason.AFTER_CUTOFF] += 1
     return len(selected), dropped
 
 
@@ -151,15 +161,15 @@ def _source(
     return source
 
 
-def _dropped(dropped: Mapping[str, int], cutoff: date | None) -> str:
+def _dropped(dropped: Mapping[DropReason, int], cutoff: date | None) -> str:
     parts = []
     for reason, n in sorted(dropped.items(), key=lambda item: -item[1]):
-        if reason == AFTER_CUTOFF:
+        if isinstance(reason, RejectReason):
+            text = f"{REJECT_REASON_TEXT[reason]} ({reason})"
+        elif reason is SkipReason.AFTER_CUTOFF:
             text = f"released after {cutoff}"
-        elif reason == DUPLICATE:
-            text = "same as an earlier hit"
         else:
-            text = f"{REJECT_REASON_TEXT[RejectReason(reason)]} ({reason})"
+            text = "same as an earlier hit"
         parts.append(f"{n} {text}")
     return ", ".join(parts)
 
