@@ -177,7 +177,10 @@ def connect_via_residue_names(atoms, inter_residue=True, custom_bond_dict=None):
                         )
                     )
 
-    bond_list = struc.bonds.BondList(atoms.array_length(), np.array(bonds))
+    # reshape: an empty list must still be a (0, 3) array
+    bond_list = struc.bonds.BondList(
+        atoms.array_length(), np.array(bonds).reshape(-1, 3)
+    )
 
     if inter_residue:
         inter_bonds = _connect_inter_residue(atoms, residue_starts)
@@ -236,8 +239,9 @@ def _connect_inter_residue(atoms, residue_starts):
             continue
 
         # Get link type for this residue from RCSB components.cif
-        curr_link = link_type(res_names[curr_start_i]).upper()  # FIX IS HERE
-        next_link = link_type(res_names[next_start_i]).upper()  # FIX IS HERE
+        # A component unknown to the bundled CCD has no link type ("": no bond)
+        curr_link = (link_type(res_names[curr_start_i]) or "").upper()  # FIX IS HERE
+        next_link = (link_type(res_names[next_start_i]) or "").upper()  # FIX IS HERE
 
         if curr_link in _PEPTIDE_LINKS and next_link in _PEPTIDE_LINKS:
             curr_connect_atom_name = "C"
@@ -279,4 +283,6 @@ def _connect_inter_residue(atoms, residue_starts):
             )
         )
 
-    return struc.bonds.BondList(atoms.array_length(), np.array(bonds, dtype=np.uint32))
+    return struc.bonds.BondList(
+        atoms.array_length(), np.array(bonds, dtype=np.uint32).reshape(-1, 3)
+    )
