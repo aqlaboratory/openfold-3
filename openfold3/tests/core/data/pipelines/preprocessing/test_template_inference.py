@@ -295,6 +295,17 @@ def test_query_row_mismatch_gives_no_templates(template_dataset, tmp_path, caplo
     assert (features["template_restype"].numpy() == GAP).all()
 
 
+def test_unaligned_rows_stop_the_run(template_dataset, tmp_path):
+    """Hits that are not aligned to the query fail before the run, instead of leaving
+    the chain without templates."""
+    unaligned = tmp_path / "unaligned.a3m"
+    unaligned.write_text(f">1abc_A/1-12\n{TRAINING_QUERY[:12]}\n")
+    tps = _tps(tmp_path, structure_directory=template_dataset.mmcif_directory)
+    with pytest.raises(ValueError, match="12 match columns") as e:
+        prepare_inference_template_inputs(_query_set(unaligned), TEMPLATE, tps)
+    assert str(unaligned) in str(e.value)
+
+
 def test_empty_alignment_means_no_hits(template_dataset, tmp_path, caplog):
     empty = tmp_path / "empty" / "hmm_output.sto"
     empty.parent.mkdir()

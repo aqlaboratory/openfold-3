@@ -294,8 +294,8 @@ def collect_inference_template_jobs(
             For a template alignment of an unsupported format (including a
             preprocessed template cache ``.npz``), an ``.m8`` with the hits of more
             than one query, an alignment that is not hmmsearch/hmmalign output
-            against pdb_seqres, or directly given template structures that cannot be
-            used.
+            against pdb_seqres or whose match columns are not one per query residue,
+            or directly given template structures that cannot be used.
     """
     jobs: dict[str, InferenceTemplateJob] = {}
     for chain in _template_chains(query_set, tps):
@@ -304,6 +304,7 @@ def collect_inference_template_jobs(
                 validate_cif_direct_explicit(chain, ccd, letters)
             continue
         path = Path(chain.template_alignment_file_path)
+        query_sequence = (chain.sequence or "").upper()
         if path.name.endswith(".npz"):
             raise ValueError(
                 f"Chain {chain.chain_ids}: {path} is a preprocessed template cache, "
@@ -333,9 +334,9 @@ def collect_inference_template_jobs(
             sniff_template_alignment_format(
                 AlignmentSource.from_file(path),
                 settings=AlignmentReaderSettings(),
+                query_sequence=query_sequence,
             )
         path = path.resolve()
-        query_sequence = (chain.sequence or "").upper()
         key = (
             f"seq-{get_sequence_hash(query_sequence)}.aln-{get_file_content_hash(path)}"
         )

@@ -14,6 +14,7 @@
 
 """Stockholm template alignment reader: format and contract cases."""
 
+import logging
 from pathlib import Path
 from unittest.mock import patch
 
@@ -319,8 +320,47 @@ def test_format_check_rejects_legacy_files(tmp_path):
     with pytest.raises(ValueError, match="hmmsearch/hmmalign output") as e:
         _sniff(_write_text(tmp_path / "legacy.sto", LEGACY_STO))
     assert "template_how_to.md" in str(e.value)
-    with pytest.raises(ValueError, match="length:N"):
-        _sniff(_write_text(tmp_path / "legacy.a3m", LEGACY_A3M))
+
+
+def test_format_check_accepts_hits_without_length(tmp_path):
+    """Hit rows need no 'length:N' to have the hit form. (The rows of this file are
+    not aligned to a query, which the check against a query sequence refuses.)"""
+    source = _write_text(tmp_path / "legacy.a3m", LEGACY_A3M)
+    _sniff(source)
+    with open_alignment_reader(source, settings=INFERENCE) as reader:
+        rows = reader.read(10)
+    assert [(r.name, r.description, r.defect) for r in rows] == [
+        ("2jsf_A/4-73", "", None),
+        ("4ut6_A/291-361", "", None),
+    ]
+
+
+@pytest.mark.parametrize(
+    "query_row, n_query, accepted",
+    [
+        pytest.param(True, 14, True, id="query_row"),
+        pytest.param(True, 15, False, id="query_row_other_length"),
+        pytest.param(False, 14, True, id="no_query_row"),
+        pytest.param(False, 15, False, id="no_query_row_other_length"),
+    ],
+)
+def test_format_check_compares_columns_to_the_query(
+    tmp_path, query_row, n_query, accepted
+):
+    text = ">1abc_A/1-14\nMKLLVVDDAGQKFT\n"
+    if query_row:
+        text = ">query\nMKLLVVDDAGQKFT\n" + text
+    source = _write_text(tmp_path / "x.a3m", text)
+    query = "MKLLVVDDAGQKFTA"[:n_query]
+    if accepted:
+        sniff_template_alignment_format(
+            source, settings=INFERENCE, query_sequence=query
+        )
+    else:
+        with pytest.raises(ValueError, match="14 match columns.*15 residues"):
+            sniff_template_alignment_format(
+                source, settings=INFERENCE, query_sequence=query
+            )
 
 
 def test_format_check_rejects_an_out_of_order_row(tmp_path):
@@ -349,3 +389,46 @@ def test_format_check_passes(tmp_path):
     source = _write_text(tmp_path / "defect.sto", _sto(rows))
     _sniff(source)
     assert _read(source)[1][2].defect == AlignmentErrorReason.BAD_ALPHABET
+
+
+_QUERY_STO = """# STOCKHOLM 1.0
+
+#=GS query        DE mol:protein length:14
+#=GS 1abc_A/1-14  DE mol:protein length:120
+
+query           MKLLVVDDAGQKFT
+1abc_A/1-14     MKLLVVDDAGQKFT
+#=GC RF         xxxxxxxxxxxxxx
+//
+"""
+
+# hmmsearch output: the hits alone
+_NO_QUERY_STO = """# STOCKHOLM 1.0
+
+#=GS 1abc_A/1-14  DE mol:protein length:120
+
+1abc_A/1-14     MKLLVVDDAGQKFT
+#=GC RF         xxxxxxxxxxxxxx
+//
+"""
+
+
+@pytest.mark.parametrize(
+    "name, text, warned",
+    [
+        pytest.param("q.sto", _QUERY_STO, False, id="sto_query_row"),
+        pytest.param("h.sto", _NO_QUERY_STO, True, id="sto_no_query_row"),
+        pytest.param(
+            "h.a3m", ">1abc_A/1-14\nMKLLVVDDAGQKFT\n", True, id="a3m_no_query_row"
+        ),
+        pytest.param("e.sto", "", False, id="empty"),
+    ],
+)
+def test_format_check_warns_without_a_query_row(tmp_path, caplog, name, text, warned):
+    """Without a query row, nothing checks the match columns against the query, so
+    the user is told; the file is still used."""
+    with caplog.at_level(logging.WARNING):
+        _sniff(_write_text(tmp_path / name, text))
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("has no query row" in m for m in messages) is warned

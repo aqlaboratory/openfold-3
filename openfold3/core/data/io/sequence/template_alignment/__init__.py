@@ -23,6 +23,8 @@ Anything else raises ``AlignmentReadError(UNSUPPORTED_SUFFIX)``; ``.m8`` hits mu
 first be converted at ``prepare_data``.
 """
 
+import logging
+
 from openfold3.core.data.io.sequence.template_alignment.a3m import A3mReader
 from openfold3.core.data.io.sequence.template_alignment.base import (
     AlignmentErrorReason,
@@ -43,6 +45,8 @@ from openfold3.core.data.io.sequence.template_alignment.sqlite_chunks import (
 from openfold3.core.data.io.sequence.template_alignment.sto_stride import (
     StoStrideReader,
 )
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "AlignmentErrorReason",
@@ -91,28 +95,54 @@ _SNIFF_ROWS = 32
 
 _FORMAT_MESSAGE = (
     "{path}: template alignments must be hmmsearch/hmmalign output against "
-    "pdb_seqres: hit names 'pdbid_chain/start-end', descriptions containing "
-    "'length:N' (e.g. 'mol:protein length:178'), and for .sto a '#=GC RF' line with "
-    "'#=GS ... DE' lines in row order. See docs/source/template_how_to.md. ({reason})"
+    "pdb_seqres: hit names 'pdbid_chain/start-end' (author chain ID, 1-based span in "
+    "the chain's sequence), and for .sto a '#=GC RF' line with '#=GS ... DE' lines "
+    "in row order. See docs/source/template_how_to.md. ({reason})"
+)
+
+
+_NO_QUERY_ROW_MESSAGE = (
+    "{path}: the template alignment has no query row, so its match columns are "
+    "taken to be the query chain's residues without a check; an alignment built "
+    "against another sequence gives wrong templates. hmmsearch output has no query "
+    "row: add the query as the first row (e.g. with hmmalign) to have it checked."
+)
+
+
+_COLUMN_COUNT_MESSAGE = (
+    "{path}: the template alignment has {n_columns} match columns, but the query "
+    "chain has {n_query} residues. The rows are not aligned to this query: they are "
+    "unaligned, or the alignment was built against another sequence. Rows are not "
+    "realigned to the query; align the hits to it with hmmsearch/hmmalign, or provide "
+    "an .m8 hit table. See docs/source/template_how_to.md."
 )
 
 
 def sniff_template_alignment_format(
-    source: AlignmentSource, *, settings: AlignmentReaderSettings
+    source: AlignmentSource,
+    *,
+    settings: AlignmentReaderSettings,
+    query_sequence: str | None = None,
 ) -> None:
-    """Checks that a user-supplied alignment has the expected format.
+    """Checks that a user-supplied alignment has the expected format and, given the
+    query chain's sequence, one match column per query residue.
 
     Reads the first ``_SNIFF_ROWS`` hit rows. An empty file passes; rows with a
-    defect are skipped (the filter drops them one by one).
+    defect are skipped (the filter drops them one by one). Logs a warning for an
+    alignment with hit rows but no query row, whose match columns cannot be checked
+    against the query.
 
     Raises:
-        ValueError: if the file cannot be opened, ends early within these rows, or
-            one of them does not have the hit form.
+        ValueError: if the file cannot be opened, ends early within these rows, one
+            of them does not have the hit form, or the number of match columns is
+            not the length of ``query_sequence``.
     """
     try:
         with open_alignment_reader(source, settings=settings) as reader:
             rows = reader.read(_SNIFF_ROWS)
             truncated_at = reader.truncated_at
+            query = reader.query
+            n_columns = reader.n_match_columns
     except AlignmentReadError as e:
         raise ValueError(_FORMAT_MESSAGE.format(path=source.path, reason=e)) from e
 
@@ -127,3 +157,11 @@ def sniff_template_alignment_format(
             header = f"{row.name} {row.description}".strip()
             reason = f"hit row {row.row_index} {header!r} has no hit form"
             raise ValueError(_FORMAT_MESSAGE.format(path=source.path, reason=reason))
+    if rows and query_sequence is not None and n_columns != len(query_sequence):
+        raise ValueError(
+            _COLUMN_COUNT_MESSAGE.format(
+                path=source.path, n_columns=n_columns, n_query=len(query_sequence)
+            )
+        )
+    if query is None and rows:
+        logger.warning(_NO_QUERY_ROW_MESSAGE.format(path=source.path))

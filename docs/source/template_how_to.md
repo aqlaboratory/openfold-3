@@ -40,15 +40,15 @@ ______________________________________________________________________
 Template alignments are given as `sto`, `a3m` or `m8` files; `sto` and `a3m` files can also be zstd-compressed (`.sto.zst`, `.a3m.zst`). Template alignments from the Colabfold server are in `m8` format.
 
 ```{important}
-**Breaking change.** `sto` and `a3m` template alignments must be hmmsearch/hmmalign output against `pdb_seqres.txt` (the sequences of all PDB polymer chains), with the hit names and descriptions those tools write. The minimal formats accepted by earlier versions (hit names without `/<start>-<end>`, no `length:` token, unaligned `a3m` rows realigned with Kalign) are no longer supported. When the inference inputs are prepared, the first 32 hit rows of each alignment are checked, and a file in another form fails with a `ValueError` that names the file, the reason and the required form. Regenerate such files with hmmsearch/hmmalign, or provide an `m8` hit table instead.
+**Breaking change.** `sto` and `a3m` template alignments must be hmmsearch/hmmalign output against `pdb_seqres.txt` (the sequences of all PDB polymer chains), with the hit names those tools write. The minimal formats accepted by earlier versions (hit names without `/<start>-<end>`, unaligned `a3m` rows realigned with Kalign) are no longer supported. When the inference inputs are prepared, the first 32 hit rows of each alignment are checked, and a file in another form, or whose number of match columns is not the length of the chain's `sequence` (unaligned rows, or an alignment built against another sequence), fails with a `ValueError` that names the file and the reason. Regenerate such files with hmmsearch/hmmalign, or provide an `m8` hit table instead.
 ```
 
 Every hit row names a template chain and its span:
 
 - `<pdb_id>_<chain_id>/<start>-<end>`: the PDB entry ID (lowercase, as in `pdb_seqres.txt`) and the **author** chain ID of the template chain, and the 1-based span of the row's residues in the full chain sequence. `<end> - <start> + 1` must equal the number of residues in the row.
-- The description contains `length:<N>`, the length of the full chain, and usually `mol:protein`. Rows tagged with another molecule type are skipped; rows without a `mol:` tag are kept.
+- The description may contain `mol:protein` and `length:<N>`, the length of the full chain, as hmmsearch copies them from `pdb_seqres.txt`. Rows tagged with another molecule type are skipped; rows without a `mol:` tag are kept. Neither token is required: when the row's residues are not found at `<start>-<end>` in the template structure's sequence, the row is realigned to it with Kalign, and `length:<N>`, if given and equal to the structure sequence's length, only skips that realignment (the span is then trusted as it is).
 
-The first row may be the query. It is recognized by its name, which has no `/<start>-<end>` span and is not a hit name. If present, it must equal the chain's `sequence`; otherwise the chain gets no templates, with a warning. Hits are used in file order. An empty alignment file means no hits.
+The first row may be the query. It is recognized by its name, which has no `/<start>-<end>` span and is not a hit name. If present, it must equal the chain's `sequence`; a query row of the same length with other residues gives the chain no templates, with a warning. Without a query row (as in hmmsearch output), the match columns are taken to be the residues of the chain's `sequence`; only their number is checked, so an alignment built against another sequence of the same length gives wrong templates; at inference, such a file is used with a warning. Training requires the query row. Hits are used in file order. An empty alignment file means no hits.
 
 #### 1.1.1. STO
 
@@ -78,7 +78,7 @@ Without the query row, the `query` lines are left out and the hits start at the 
 
 An `a3m` file has the same rows in FASTA form:
 
-1. headers: `><pdb_id>_<chain_id>/<start>-<end> <description>`, with `length:<N>` in the description as above; an optional first record `>query` (or another name without a span) holds the query;
+1. headers: `><pdb_id>_<chain_id>/<start>-<end> <description>`, with an optional description as above; an optional first record `>query` (or another name without a span) holds the query;
 2. aligned rows: upper-case letters and `-` are the match columns, one per query residue; lower-case letters are insertions relative to the query. Rows must be aligned.
 
 ```
