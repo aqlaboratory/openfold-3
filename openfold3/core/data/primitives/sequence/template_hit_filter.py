@@ -204,19 +204,14 @@ def _walk(aligned: bytes) -> tuple[np.ndarray, np.ndarray]:
     return query_index[upper], hit_index[upper]
 
 
-def _needs_realignment(
-    hit_residues: bytes, hit: HitDescription, structure_sequence: bytes
-) -> bool:
-    """Whether the hit's seqres span does not locate its residues in the structure."""
-    return hit_residues != structure_sequence[
-        hit.start - 1 : hit.end
-    ] and hit.full_length != len(structure_sequence)
-
-
 def query_to_hit_mapping(
-    aligned: bytes, hit: HitDescription, structure_sequence: bytes
+    aligned: bytes,
+    hit: HitDescription,
+    structure_sequence: bytes,
+    on_realigned: Callable[[], None] | None = None,
 ) -> np.ndarray:
     """0-based ``(query index, structure index)`` pairs of a hit row in A3M form.
+    ``on_realigned`` is called if the hit was realigned to the structure.
 
     Uppercase letters pair a query column with the next hit residue (``start..end``
     of the seqres sequence). The hit index is shifted by ``start - 1`` when the
@@ -230,12 +225,16 @@ def query_to_hit_mapping(
     query_index, hit_index = _walk(aligned)
     offset = hit.start - 1
     hit_residues = aligned.upper().replace(b"-", b"")
-    if _needs_realignment(hit_residues, hit, structure_sequence):
+    if hit_residues != structure_sequence[offset : hit.end] and hit.full_length != len(
+        structure_sequence
+    ):
         pairs = realign_hit_to_structure(hit_residues, structure_sequence)
         hit_to_structure = np.full(len(hit_residues), -1, dtype=np.int64)
         hit_to_structure[pairs[:, 0]] = pairs[:, 1]
         structure_index = hit_to_structure[hit_index]
         paired = structure_index >= 0
+        if on_realigned is not None:
+            on_realigned()
         return np.stack([query_index[paired], structure_index[paired]], axis=1)
     return np.stack([query_index, hit_index + offset], axis=1)
 
@@ -511,8 +510,14 @@ class TemplateHitFilter:
         md = cast(TemplateChainMetadata, e.metadata)
         L = state.n_match_columns
         settings = self.settings
+
+        def count_realigned() -> None:
+            state.n_realigned += 1
+
         try:
-            pairs = query_to_hit_mapping(row.aligned, e.hit, md.sequence_bytes)
+            pairs = query_to_hit_mapping(
+                row.aligned, e.hit, md.sequence_bytes, count_realigned
+            )
         except TemplateMappingError as err:
             # A systematic realignment failure would otherwise show only as
             # missing templates
@@ -523,9 +528,6 @@ class TemplateHitFilter:
                 err,
             )
             return RejectReason.MAPPING_ERROR
-        hit_residues = row.aligned.upper().replace(b"-", b"")
-        if _needs_realignment(hit_residues, e.hit, md.sequence_bytes):
-            state.n_realigned += 1
         n_resolved = int(md.resolved[pairs[:, 1]].sum())
         # An empty map has no resolved residue
         if n_resolved == 0 or n_resolved / len(pairs) < settings.min_resolved_fraction:
