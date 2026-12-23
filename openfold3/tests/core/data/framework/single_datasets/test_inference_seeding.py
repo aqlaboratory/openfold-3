@@ -63,5 +63,18 @@ class TestInferenceFeatureSeeding(unittest.TestCase):
         self.assertFalse(np.allclose(first, second))
 
 
+class TestInferenceDatapointCache(unittest.TestCase):
+    def test_skip_datapoints_are_removed(self):
+        dataset = InferenceDataset.__new__(InferenceDataset)
+        dataset.query_cache = {"ethanol": LIGAND_QUERY}
+        dataset.seeds = [1, 2, 3]
+        dataset.skip_datapoints = {("ethanol", 2)}
+        dataset.world_size = None
+
+        dataset.create_datapoint_cache()
+
+        self.assertEqual(dataset.datapoint_cache["seed"].tolist(), [1, 3])
+
+
 if __name__ == "__main__":
     unittest.main()

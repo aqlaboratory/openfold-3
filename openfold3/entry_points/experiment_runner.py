@@ -726,6 +726,8 @@ class InferenceExperimentRunner(ExperimentRunner):
         self.data_module_args = experiment_config.data_module_args
         self.seeds = experiment_config.experiment_settings.seeds
         self.output_writer_settings = experiment_config.output_writer_settings
+        # (query_id, seed) pairs that already have outputs and are not re-predicted
+        self.skip_datapoints: list[tuple[str, int]] = []
 
         msa_settings = experiment_config.msa_computation_settings
         intermediate_root = self.output_dir / INFERENCE_INTERMEDIATES_DIRNAME
@@ -757,32 +759,53 @@ class InferenceExperimentRunner(ExperimentRunner):
         return self.experiment_config.experiment_settings.use_templates
 
     def remove_completed_queries_from_query_set(self, inference_query_set):
-        """Returns a new inference query set with previously completed runs removed."""
+        """Returns a new inference query set with previously completed runs removed.
+
+        A seed of a query counts as completed if a structure is present for all
+        diffusion samples. Queries whose seeds have all completed are removed from
+        the query set. For partially completed queries, the completed
+        (query_id, seed) pairs are stored in ``self.skip_datapoints`` so that only
+        the missing seeds are predicted.
+        """
 
         completed_structures = []
+        self.skip_datapoints = []
         structure_format = self.output_writer_settings.structure_format
 
         for query_id in inference_query_set.queries:
-            ## a structure must be present for all seeds and all diffusion samples
-            ## to count as completed
-            structure_exists = True
+            completed_seeds = []
+            all_seeds_completed = True
             for seed in self.seeds:
                 output_subdir = self.output_dir / query_id / f"seed_{seed}"
-                for s in range(self.num_diffusion_samples):
-                    file_prefix = (
+                seed_completed = all(
+                    (
                         output_subdir / f"{query_id}_seed_{seed}_sample_{s + 1}"
-                    )
-                    structure_file = Path(f"{file_prefix}_model.{structure_format}")
-                    structure_exists = structure_file.exists() and structure_exists
+                        f"_model.{structure_format}"
+                    ).exists()
+                    for s in range(self.num_diffusion_samples)
+                )
+                if seed_completed:
+                    completed_seeds.append(seed)
+                all_seeds_completed = all_seeds_completed and seed_completed
 
-            if structure_exists:
+            if all_seeds_completed:
                 completed_structures.append(query_id)
+            else:
+                self.skip_datapoints.extend(
+                    (query_id, seed) for seed in completed_seeds
+                )
 
         logger.info(
             "Skipping existing structures is enabled. Will skip "
             f"the following {len(completed_structures)} structures:"
             f" {completed_structures}"
         )
+        if self.skip_datapoints:
+            logger.info(
+                "Will skip the following "
+                f"{len(self.skip_datapoints)} completed (query_id, seed) pairs of "
+                f"partially completed structures: {self.skip_datapoints}"
+            )
 
         deduplicated_queries = {
             q_id: q
@@ -887,6 +910,7 @@ class InferenceExperimentRunner(ExperimentRunner):
             template_preprocessor_settings=self.experiment_config.template_preprocessor_settings,
             pocket_sampling=self.dataset_config_kwargs.pocket_sampling,
             use_templates=self.use_templates,
+            skip_datapoints=self.skip_datapoints,
         )
         inference_spec = InferenceDatasetSpec(config=inference_config)
         return DataModuleConfig(

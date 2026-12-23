@@ -264,6 +264,11 @@ pytest-vcr = "*"
 # --- Dev and documentation optionals
 # We do not put on a feature to avoid combinatorial explosion.
 ruff = "==0.16.0"  # keep in sync with pyproject.toml (used by the lint CI workflow)
+# markdown formatting (config in .mdformat.toml); keep in sync with pyproject.toml
+# and the lint CI workflow
+mdformat = "==1.0.0"
+mdformat-myst = "==0.3.0"
+mdformat-gfm = "==1.0.0"
 mypy = "*"
 sphinx = "*"
 myst-parser = "*"

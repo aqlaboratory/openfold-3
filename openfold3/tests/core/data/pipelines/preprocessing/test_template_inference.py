@@ -28,6 +28,10 @@ import pytest
 import requests
 
 import openfold3
+from openfold3.core.data.framework.data_module import (
+    DataModuleConfig,
+    InferenceDataModule,
+)
 from openfold3.core.data.framework.single_datasets.inference import InferenceDataset
 from openfold3.core.data.io.sequence.template_alignment import (
     AlignmentReaderSettings,
@@ -54,10 +58,14 @@ from openfold3.core.data.primitives.sequence.template_hit_filter import (
     query_to_hit_mapping,
 )
 from openfold3.core.data.resources.residues import RESTYPE_INDEX_3
+from openfold3.core.data.tools.colabfold_msa_server import MsaComputationSettings
 from openfold3.projects.of3_all_atom.config.dataset_config_components import (
     InferenceTemplateSettings,
 )
-from openfold3.projects.of3_all_atom.config.dataset_configs import InferenceJobConfig
+from openfold3.projects.of3_all_atom.config.dataset_configs import (
+    InferenceDatasetSpec,
+    InferenceJobConfig,
+)
 from openfold3.projects.of3_all_atom.config.inference_query_format import (
     InferenceQuerySet,
 )
@@ -296,16 +304,130 @@ def test_empty_alignment_means_no_hits(world, tmp_path, caplog):
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
 
-def test_use_templates_false_gives_empty_features(world, tmp_path):
-    query_set = _query_set(_alignment(world, tmp_path))
+def _a3m_to_sto(a3m: Path) -> Path:
+    """An alignment without insertions in Stockholm form, as hmmalign writes it."""
+    lines = a3m.read_text().splitlines()
+    names, _, descriptions = zip(
+        *(header[1:].partition(" ") for header in lines[::2]), strict=True
+    )
+    rows = lines[1::2]
+    assert not any(c.islower() for row in rows for c in row)
+    n = len(rows[0])
+    text = ["# STOCKHOLM 1.0", ""]
+    text += [
+        f"#=GS {name} DE {description or f'mol:protein length:{n}'}"
+        for name, description in zip(names, descriptions, strict=True)
+    ]
+    text += ["", *(f"{name} {row}" for name, row in zip(names, rows, strict=True))]
+    text += [f"#=GC RF {'x' * n}", "//"]
+    sto = a3m.with_suffix(".sto")
+    sto.write_text("\n".join(text) + "\n")
+    return sto
+
+
+def _template_input(form: str, world, tmp_path: Path) -> dict:
+    """The chain fields that give templates of TRAINING_QUERY in one of the forms a
+    query can hold."""
+    directory = tmp_path / "template_input"
+    directory.mkdir(exist_ok=True)
+    cif_paths = [str(world.mmcif_directory / f"{p}.cif") for p in ("1abc", "2def")]
+    match form:
+        case "sto" | "a3m":
+            path = write_template_alignment(
+                directory / "hmm_output.a3m",
+                TRAINING_QUERY,
+                [world.records[(p, "A")] for p in ("1abc", "2def")],
+            )
+            if form == "sto":
+                path = _a3m_to_sto(path)
+        case "m8":
+            path = _m8(directory / "hits.m8", ["1abc_A", "2def_A"])
+        case "npz":
+            # As a query set logged by an earlier version holds it
+            path = directory / "cache_entry.npz"
+            np.savez(path, idx_map=np.zeros(1))
+            return {
+                "template_alignment_file_path": str(path),
+                "template_entry_chain_ids": ["1abc_A", "2def_A"],
+            }
+        case "cif":
+            return {"template_cif_paths": cif_paths}
+        case "cif_with_chain_ids":
+            return {
+                "template_cif_paths": cif_paths,
+                "template_cif_chain_ids": ["A", "A"],
+            }
+    return {"template_alignment_file_path": str(path)}
+
+
+def _run_template_features(world, tmp_path, *, use_templates, **chain_fields):
+    """Template preprocessor settings and template features of a query after the data
+    module of a run has prepared it (prepare_data, setup and getitem)."""
     tps = _tps(
         tmp_path,
         metadata_path=world.metadata_path,
         structure_array_directory=world.structure_array_directory,
     )
-    dataset, features = _getitem(query_set, tps, world.ccd_path, use_templates=False)
-    assert dataset.template_candidate_provider is None
+    job = InferenceJobConfig(
+        query_set=_query_set(**chain_fields),
+        template=TEMPLATE,
+        template_preprocessor_settings=tps,
+        ccd_file_path=world.ccd_path,
+        use_templates=use_templates,
+    )
+    data_module = InferenceDataModule(
+        DataModuleConfig(
+            datasets=[InferenceDatasetSpec(config=job)],
+            batch_size=1,
+            epoch_len=1,
+            num_epochs=1,
+        ),
+        use_msa_server=False,
+        use_templates=use_templates,
+        msa_computation_settings=MsaComputationSettings(
+            msa_output_directory=tmp_path / "msas"
+        ),
+    )
+    data_module.prepare_data()
+    data_module.setup()
+    batch = next(iter(data_module.predict_dataloader()))
+    features = {k: v for k, v in batch.items() if k.startswith("template_")}
+    return data_module.inference_config.template_preprocessor_settings, features
+
+
+@pytest.mark.filterwarnings("ignore:'template_entry_chain_ids' is ignored")
+@pytest.mark.parametrize(
+    "form", ["sto", "a3m", "m8", "npz", "cif", "cif_with_chain_ids"]
+)
+def test_use_templates_false_ignores_every_template_input(world, tmp_path, form):
+    """With use_templates off, a query gets the features it has without its template
+    input, in whatever form that is given.
+
+    Regression test for #534: a preprocessed template cache entry (.npz), which a
+    logged query set held, was featurized with use_templates off, while alignments
+    and CIF files were not.
+    """
+    fields = _template_input(form, world, tmp_path)
+
+    tps, features = _run_template_features(
+        world, tmp_path, use_templates=False, **fields
+    )
+    _, without_input = _run_template_features(world, tmp_path, use_templates=False)
+
+    assert features.keys() == without_input.keys()
+    for name, value in features.items():
+        np.testing.assert_array_equal(value, without_input[name], err_msg=name)
     assert (features["template_restype"].numpy() == GAP).all()
+    # Nothing was prepared either
+    assert tps.run_alignment_paths == {} and tps.run_metadata_path is None
+
+    # The same input is not ignored with use_templates on
+    if form == "npz":
+        with pytest.raises(ValueError, match="no longer supported"):
+            _run_template_features(world, tmp_path, use_templates=True, **fields)
+    else:
+        _, used = _run_template_features(world, tmp_path, use_templates=True, **fields)
+        assert (used["template_restype"].numpy() != GAP).any()
 
 
 def test_timed_out_preparation_does_not_fail_the_run(world, tmp_path, caplog):
