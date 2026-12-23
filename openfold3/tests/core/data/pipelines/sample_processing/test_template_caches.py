@@ -47,6 +47,7 @@ from openfold3.core.data.primitives.sequence.template_hit_filter import (
     TemplateHitFilter,
     TemplateHitFilterSettings,
 )
+from openfold3.core.data.resources.residues import RESTYPE_INDEX_3
 from openfold3.projects.of3_all_atom.config.dataset_config_components import (
     TemplateCacheSettings,
 )
@@ -55,11 +56,13 @@ from openfold3.tests.utils.template_helpers import (
     FixtureRow,
     make_metadata,
     make_query_atom_array,
+    make_training_dataset,
     match_mask,
     metadata_sqlite,
     write_a3m,
     write_alignment_store,
     write_sto,
+    write_training_template_fixture,
 )
 
 AMINO = "ACDEFGHIKLMNPQRSTVWY"
@@ -211,6 +214,36 @@ def test_candidates_follow_the_cutoff_and_the_structure_mode(reps):
     cif_mode = _provider(root, metadata_path, structure_mode="cif")
     with_cif = cif_mode.get_candidate_result(ChainTemplateInput("rep_a"), None, 30)
     assert len(with_cif.candidates) == 30
+
+
+def test_chains_of_one_entry_count_as_one_template_when_they_align_alike(tmp_path):
+    """The chains of a homodimer template are one template, not two.
+
+    An entry's chains are separate rows of a hit table, named by author chain ID.
+    Chains of one entity align the same way, so they hold the same template letter
+    at every query position and the first of them stands for all; a chain of
+    another entity differs and is a template of its own.
+    """
+    query = AMINO * 2
+    homodimer = query[:30]
+    other_entity = "W" + query[1:30]
+    rows, records = [], []
+    for chain, sequence in (("A", homodimer), ("B", homodimer), ("C", other_entity)):
+        rows.append(
+            (
+                f"1hom_{chain}/1-{len(sequence)}",
+                f"mol:protein length:{len(sequence)}",
+                sequence + "-" * (len(query) - len(sequence)),
+            )
+        )
+        records.append(make_metadata("1hom", chain, chain, sequence, entity_id=1))
+    root = tmp_path / "alignments"
+    _write_rep(root, "rep", query, rows)
+    provider = _provider(root, metadata_sqlite(tmp_path, records))
+
+    result = provider.get_candidate_result(ChainTemplateInput("rep"), None, 20)
+
+    assert [c.template_id for c in result.candidates] == ["1hom_A", "1hom_C"]
 
 
 def test_metadata_indices_are_looked_up_in_order(tmp_path):
@@ -427,3 +460,28 @@ class _TemplateFeatures(torch.utils.data.Dataset):
         self.dataset.n_tokens = 2 * len(TRAINING_QUERY)
         features = self.dataset.create_template_features("1qry", self.atom_array)
         return features, os.getpid()
+
+
+def test_dataset_in_dataloader_workers(tmp_path, template_ccd_sqlite):
+    """Workers open the template files lazily and give the in-process features."""
+    fixture = write_training_template_fixture(tmp_path, template_ccd_sqlite)
+    dataset = make_training_dataset(
+        fixture, "ValidationPDBDataset", template={"take_top_k": True}
+    )
+    expected, _ = _TemplateFeatures(dataset, 1)[0]
+    restype = expected["template_restype"].numpy()
+    # 1abc, 2def and 5mno, in both chains
+    assert (restype != RESTYPE_INDEX_3["GAP"]).any(axis=1).sum() == 3
+
+    loader = torch.utils.data.DataLoader(
+        _TemplateFeatures(dataset, 4),
+        batch_size=None,
+        num_workers=2,
+        multiprocessing_context="fork",
+    )
+    results = list(loader)
+
+    assert {pid for _, pid in results} - {os.getpid()}
+    for features, _ in results:
+        for name, value in expected.items():
+            np.testing.assert_array_equal(features[name], value)

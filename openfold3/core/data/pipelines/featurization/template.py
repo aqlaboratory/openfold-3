@@ -24,6 +24,7 @@ from openfold3.core.data.primitives.quality_control.logging_utils import (
     log_runtime_memory,
 )
 from openfold3.core.data.primitives.structure.template import TemplateSliceCollection
+from openfold3.core.data.resources.ccd_one_letter import OneLetterTable
 from openfold3.core.data.resources.residues import get_with_unknown_3_to_idx
 
 
@@ -43,19 +44,28 @@ def featurize_template_structures_of3(
     template_slice_collection: TemplateSliceCollection,
     n_templates: int,
     n_tokens: int,
+    *,
+    letter_table: OneLetterTable,
+    sample_id: str | None = None,
 ) -> dict[str, torch.Tensor]:
-    """Featurizes template data for AF3.
+    """Featurizes the template slices of a sample.
+
+    Template row i of every chain holds the chain's template slot i. Tokens without an
+    aligned template residue, empty slots and chains without templates get the GAP
+    residue type, zero coordinates and zero masks.
 
     Returned features:
         - template_pseudo_beta_mask:
-            Mask indicating if pseudo beta atoms (C-alpha atom for GLY, C-beta
-            otherwise) are present in the corresponding token.
+            Mask indicating if the pseudo beta atom (C-alpha atom if the parent
+            residue is GLY, C-beta otherwise) of the token's template residue is
+            present and resolved.
         - template_backbone_frame_mask:
-            Mask indicating if backbone frame atoms (N, CA, C) are present in the
-            corresponding token.
+            Mask indicating if the backbone frame atoms (N, CA, C) of the token's
+            template residue are all present and resolved.
         - template_restype:
-            Integer indices of template residue types. The model one-hots
-            these inside the template embedder.
+            Integer indices of the template residue types: the parent residue from
+            the CCD one-letter table (UNK without one), GAP at unaligned tokens. The
+            model one-hots these inside the template embedder.
         - template_pseudo_beta_coords:
             Coordinates of pseudo beta atoms. The pairwise distogram is
             computed on-the-fly inside the template embedder.
@@ -70,6 +80,10 @@ def featurize_template_structures_of3(
             Number of templates.
         n_tokens (int):
             Number of tokens in the target structure.
+        letter_table (OneLetterTable):
+            The one-letter table of the template metadata.
+        sample_id (str | None):
+            Name of the sample, for logs.
 
     Returns:
         dict[str, torch.Tensor]:
@@ -79,6 +93,8 @@ def featurize_template_structures_of3(
         template_slice_collection,
         n_templates,
         n_tokens,
+        letter_table=letter_table,
+        sample_id=sample_id,
     )
 
     features = {}

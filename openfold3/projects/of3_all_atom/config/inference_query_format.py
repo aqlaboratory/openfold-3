@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import warnings
 from typing import Annotated, Any, NamedTuple
 
 from pydantic import (
@@ -34,6 +35,9 @@ from openfold3.core.data.resources.residues import (
     STANDARD_RESIDUES_WITH_GAP_3,
     MoleculeType,
 )
+
+#: Template CIF files a chain can give with named chains, at most
+MAX_NAMED_TEMPLATE_CIFS = 4
 
 
 # Definition for Bonds
@@ -94,18 +98,34 @@ class Chain(BaseModel):
     main_msa_file_paths: (
         Annotated[list[FilePath | DirectoryPath], BeforeValidator(_ensure_list)] | None
     ) = None
+    # Template alignment (.sto, .sto.zst, .a3m, .a3m.zst) or hit table (.m8); the
+    # format is checked when the template inputs are prepared
     template_alignment_file_path: FilePath | None = None
-    template_entry_chain_ids: (
-        Annotated[list[str], BeforeValidator(_ensure_list)] | None
-    ) = None
     template_cif_paths: (
         Annotated[list[FilePath], BeforeValidator(_ensure_list)] | None
     ) = None
+    # Label chain of each of template_cif_paths; without it, chains are picked
     template_cif_chain_ids: (
         Annotated[list[str | None], BeforeValidator(_ensure_list)] | None
     ) = None
     sdf_file_path: FilePath | None = None
     cyclic: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def drop_deprecated_fields(cls, data: Any) -> Any:
+        """Drop fields of older query formats so saved query sets still load."""
+        if isinstance(data, dict) and "template_entry_chain_ids" in data:
+            data = {k: v for k, v in data.items() if k != "template_entry_chain_ids"}
+            # No chain id in the message, so it is shown once rather than per chain
+            warnings.warn(
+                "'template_entry_chain_ids' is ignored and will be removed: templates "
+                "are selected from 'template_alignment_file_path'; give specific "
+                "templates with 'template_cif_paths' and 'template_cif_chain_ids'.",
+                FutureWarning,
+                stacklevel=2,
+            )
+        return data
 
     @field_serializer("molecule_type", return_type=str)
     def serialize_enum_name(self, v: MoleculeType, _info):
@@ -198,6 +218,18 @@ class Chain(BaseModel):
                     f"Chain {self.chain_ids}: Length mismatch - "
                     f"{len(self.template_cif_paths)} CIF files but "
                     f"{len(self.template_cif_chain_ids)} chain IDs specified"
+                )
+            if any(chain_id is None for chain_id in self.template_cif_chain_ids):
+                raise ValueError(
+                    f"Chain {self.chain_ids}: 'template_cif_chain_ids' must name a "
+                    "chain for every template CIF file (or be left out to pick the "
+                    "chains automatically); null entries are not allowed"
+                )
+            if len(self.template_cif_paths) > MAX_NAMED_TEMPLATE_CIFS:
+                raise ValueError(
+                    f"Chain {self.chain_ids}: at most {MAX_NAMED_TEMPLATE_CIFS} "
+                    "template CIF files can be given with 'template_cif_chain_ids', "
+                    f"got {len(self.template_cif_paths)}"
                 )
 
         return self

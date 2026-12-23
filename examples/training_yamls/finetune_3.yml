@@ -102,6 +102,11 @@ dataset_configs:
           token_crop:
             enabled: false
 
+# Template data (docs/source/data_pipeline_reference.md, section Template Data):
+# - CCD SQLite: scripts/data_preprocessing/build_ccd_sqlite.py
+# - template metadata index and template structure arrays:
+#   scripts/data_preprocessing/build_template_metadata.py
+# - PDB alignment store: scripts/data_preprocessing/convert_template_alignments.py
 dataset_paths:
   weighted-pdb:
     alignments_directory: none 
@@ -111,11 +116,12 @@ dataset_paths:
     target_structures_directory: /path 
     target_structure_file_format: npz
     reference_molecule_directory: /path/ 
-    template_cache_directory: /path/ 
-    template_structure_array_directory: /path/ 
+    template_alignment_db_path: /path/to/pdb_template_alignments.sqlite  # convert_template_alignments.py
+    template_metadata_path: /path/to/template_metadata.<snapshot_date>.sqlite  # build_template_metadata.py
+    template_structure_array_directory: /path/  # build_template_metadata.py
     template_structures_directory: none
     template_file_format: npz
-    ccd_file: /path 
+    ccd_file: null
 
   val-weighted-pdb:
     alignments_directory: none 
@@ -125,8 +131,9 @@ dataset_paths:
     target_structures_directory: /path 
     target_structure_file_format: npz
     reference_molecule_directory: /path/ 
-    template_cache_directory: /path/ 
-    template_structure_array_directory: /path/ 
+    template_alignment_db_path: /path/to/pdb_template_alignments.sqlite  # convert_template_alignments.py
+    template_metadata_path: /path/to/template_metadata.<snapshot_date>.sqlite  # build_template_metadata.py
+    template_structure_array_directory: /path/  # build_template_metadata.py
     template_structures_directory: none
     template_file_format: npz
-    ccd_file: /path
+    ccd_file: null

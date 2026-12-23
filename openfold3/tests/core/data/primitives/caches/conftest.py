@@ -15,7 +15,6 @@ TEST_DATASET_CONFIG = {
             "chains": {
                 "0": {
                     "alignment_representative_id": "test_id0",
-                    "template_ids": [],
                     "index": 0,
                 },
             },
@@ -24,7 +23,6 @@ TEST_DATASET_CONFIG = {
             "chains": {
                 "0": {
                     "alignment_representative_id": "test_id1",
-                    "template_ids": [],
                     "index": 1,
                 },
             },

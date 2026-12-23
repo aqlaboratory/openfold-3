@@ -43,6 +43,7 @@ from pydantic import (
 from pydantic import ConfigDict as PydanticConfigDict
 
 from openfold3.core.config.config_utils import (
+    CCDPathOrNone,
     DirectoryPathOrNone,
     FilePathOrNone,
 )
@@ -54,23 +55,56 @@ from openfold3.core.data.pipelines.preprocessing.template import (
 from openfold3.projects.of3_all_atom.config.dataset_config_components import (
     ChainCroppedCropSettings,
     CropSettings,
+    DisorderedPDBTemplateSettings,
     DistillationLossConfig,
     InferenceMSASettings,
     InferenceTemplateSettings,
     LossConfig,
     MonomerCropSettings,
     MSASettings,
+    ProteinMonomerTemplateSettings,
     SampleWeights,
     TemplateSettings,
     ValidationCropSettings,
+    ValidationTemplateSettings,
+    WeightedPDBTemplateSettings,
 )
 from openfold3.projects.of3_all_atom.config.inference_query_format import (
     InferenceQuerySet,
 )
 
+# Template alignment file names tried, in order, in each
+# <template_alignment_directory>/<alignment_representative_id>/ directory
+TEMPLATE_ALIGNMENT_FILENAMES = (
+    "hmm_output.sto.zst",
+    "hmm_output.sto",
+    "hmm_output.a3m.zst",
+    "hmm_output.a3m",
+)
+
 
 class TrainingDatasetPaths(BaseModel):
-    """Dataset paths used by each dataset."""
+    """Dataset paths used by each dataset.
+
+    Template inputs:
+        template_alignment_db_path:
+            SQLite store of the template alignments of all alignment representatives
+            (PDB datasets).
+        template_alignment_directory:
+            Directory of raw template alignments, one
+            ``<alignment_representative_id>/<file name>`` per representative (monomer
+            datasets). Set this or ``template_alignment_db_path``. The file names
+            ``TEMPLATE_ALIGNMENT_FILENAMES`` are tried in order.
+        template_metadata_path:
+            SQLite index of the template chains' release dates, sequences and resolved
+            residues.
+        template_structure_array_directory, template_structures_directory:
+            Template structures, as structure arrays or as mmCIF files; set one.
+
+    Templates are used iff an alignment source, the metadata index and a structure
+    directory are all set. Setting the removed ``template_cache_directory``, to any
+    value, is an error.
+    """
 
     dataset_cache_file: FilePath | DirectoryPath
     alignments_directory: DirectoryPathOrNone = None
@@ -79,12 +113,27 @@ class TrainingDatasetPaths(BaseModel):
     target_structures_directory: DirectoryPath
     target_structure_file_format: str
     reference_molecule_directory: DirectoryPath
-    template_cache_directory: DirectoryPathOrNone = None
+    template_alignment_db_path: FilePathOrNone = None
+    template_alignment_directory: DirectoryPathOrNone = None
+    template_metadata_path: FilePathOrNone = None
     template_structures_directory: DirectoryPathOrNone = None
     template_structure_array_directory: DirectoryPathOrNone = None
     template_file_format: str | None = None
-    ccd_file: FilePathOrNone = None
+    ccd_file: CCDPathOrNone = None
     use_roda_monomer_format: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_template_cache_directory(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "template_cache_directory" in data:
+            raise ValueError(
+                "template_cache_directory is no longer supported: preprocessed "
+                "template caches are not read any more. Remove it and set "
+                "template_alignment_db_path (PDB datasets) or "
+                "template_alignment_directory (monomer datasets), "
+                "template_metadata_path and template_structure_array_directory."
+            )
+        return data
 
     @model_validator(mode="after")
     def _validate_alignment_paths(self):
@@ -104,6 +153,15 @@ class TrainingDatasetPaths(BaseModel):
     @model_validator(mode="after")
     def _validate_template_paths(self):
         if (
+            self.template_alignment_db_path is not None
+            and self.template_alignment_directory is not None
+        ):
+            raise ValueError(
+                "Set one of template_alignment_db_path (SQLite alignment store) and "
+                "template_alignment_directory (raw alignments), not both."
+            )
+
+        if (
             self.template_structures_directory is not None
             and self.template_structure_array_directory is not None
         ):
@@ -113,14 +171,31 @@ class TrainingDatasetPaths(BaseModel):
                 f"and {self.template_structure_array_directory}."
             )
 
-        if (
-            self.template_structures_directory is None
-            and self.template_structure_array_directory is None
-        ):
+        template_inputs = {
+            "an alignment source (template_alignment_db_path or "
+            "template_alignment_directory)": (
+                self.template_alignment_db_path is not None
+                or self.template_alignment_directory is not None
+            ),
+            "template_metadata_path": self.template_metadata_path is not None,
+            "a structure directory (template_structure_array_directory or "
+            "template_structures_directory)": (
+                self.template_structure_array_directory is not None
+                or self.template_structures_directory is not None
+            ),
+        }
+        if not any(template_inputs.values()):
             warnings.warn(
                 "No template paths provided. "
                 "Templates will not be used for this dataset.",
                 stacklevel=2,
+            )
+        elif not all(template_inputs.values()):
+            missing = [name for name, given in template_inputs.items() if not given]
+            raise ValueError(
+                "Incomplete template paths: templates need an alignment source, "
+                "template_metadata_path and a structure directory; missing "
+                f"{'; '.join(missing)}. Set all of them, or none for no templates."
             )
 
         if (
@@ -139,6 +214,17 @@ class TrainingDatasetPaths(BaseModel):
             raise ValueError(
                 f"template_file_format must be one of: pkl, npz. "
                 f"Got: {self.template_file_format}"
+            )
+
+        # Raw template structures are read as mmCIF files only
+        if (
+            self.template_structures_directory is not None
+            and self.template_file_format != "cif"
+        ):
+            raise ValueError(
+                "Template structures read from template_structures_directory "
+                "must be mmCIF files (template_file_format: cif), got "
+                f"{self.template_file_format!r}."
             )
 
         return self
@@ -212,6 +298,7 @@ def register_dataset_config(name: str) -> Callable[[_ConfigT], _ConfigT]:
 
 @register_dataset_config("WeightedPDBDataset")
 class WeightedPDBConfig(DefaultDatasetConfigSection):
+    template: WeightedPDBTemplateSettings = WeightedPDBTemplateSettings()
     crop: ChainCroppedCropSettings = ChainCroppedCropSettings()
     sample_weights: SampleWeights = SampleWeights()
 
@@ -219,6 +306,7 @@ class WeightedPDBConfig(DefaultDatasetConfigSection):
 @register_dataset_config("ProteinMonomerDataset")
 class ProteinMonomerConfig(DefaultDatasetConfigSection):
     sample_in_order: bool = True
+    template: ProteinMonomerTemplateSettings = ProteinMonomerTemplateSettings()
     crop: MonomerCropSettings = MonomerCropSettings()
     loss: DistillationLossConfig = DistillationLossConfig()
 
@@ -231,6 +319,7 @@ class RNAMonomerConfig(DefaultDatasetConfigSection):
 
 @register_dataset_config("DisorderedPDBDataset")
 class DisorderedPDBConfig(DefaultDatasetConfigSection):
+    template: DisorderedPDBTemplateSettings = DisorderedPDBTemplateSettings()
     crop: ChainCroppedCropSettings = ChainCroppedCropSettings()
     sample_weights: SampleWeights = SampleWeights()
     disable_non_protein_diffusion_weights: bool = True
@@ -241,7 +330,7 @@ class DisorderedPDBConfig(DefaultDatasetConfigSection):
 class ValidationPDBConfig(DefaultDatasetConfigSection):
     crop: ValidationCropSettings = ValidationCropSettings()
     msa: InferenceMSASettings = InferenceMSASettings()
-    template: InferenceTemplateSettings = InferenceTemplateSettings()
+    template: ValidationTemplateSettings = ValidationTemplateSettings()
 
 
 class TrainingDatasetSpec(DatasetSpec):
@@ -278,7 +367,7 @@ class TrainingDatasetSpec(DatasetSpec):
 class InferenceDatasetConfigKwargs(BaseModel):
     """Class to hold msa, template, and pocket sampling kwargs for inference pipeline"""
 
-    ccd_file_path: FilePathOrNone = None
+    ccd_file_path: CCDPathOrNone = None
     msa: InferenceMSASettings = InferenceMSASettings()
     template: InferenceTemplateSettings = InferenceTemplateSettings()
     pocket_sampling: PocketSamplingSettings = PocketSamplingSettings()
@@ -289,11 +378,14 @@ class InferenceJobConfig(BaseModel):
 
     query_set: InferenceQuerySet
     seeds: list[int] = [42]
-    ccd_file_path: FilePathOrNone = None
+    ccd_file_path: CCDPathOrNone = None
     msa: MSASettings = MSASettings()
-    template: TemplateSettings = TemplateSettings()
+    template: InferenceTemplateSettings = InferenceTemplateSettings()
     template_preprocessor_settings: TemplatePreprocessorSettings
     pocket_sampling: PocketSamplingSettings = PocketSamplingSettings()
+    # Whether template features are computed; without templates, chains get empty
+    # template features whatever template inputs they name
+    use_templates: bool = True
     # (query_id, seed) pairs that are not predicted, e.g. already completed seeds
     skip_datapoints: list[tuple[str, int]] = []
 

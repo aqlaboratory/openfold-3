@@ -33,7 +33,7 @@ from openfold3.core.data.io.sequence.template_alignment.base import (
     BaseReader,
     HitRow,
     QueryRow,
-    sniff_template_alignment_format,
+    hit_grammar_matches,
 )
 from openfold3.core.data.io.sequence.template_alignment.sqlite_chunks import (
     AlignmentStore,
@@ -80,3 +80,50 @@ def open_alignment_reader(
         f"{source.path}: unsupported template alignment file; expected one of .sto, "
         ".sto.zst, .a3m, .a3m.zst",
     )
+
+
+# ---------------------------------------------------------------------------
+# Format check for user-supplied alignments
+# ---------------------------------------------------------------------------
+
+# Hit rows the format check reads
+_SNIFF_ROWS = 32
+
+_FORMAT_MESSAGE = (
+    "{path}: template alignments must be hmmsearch/hmmalign output against "
+    "pdb_seqres: hit names 'pdbid_chain/start-end', descriptions containing "
+    "'length:N' (e.g. 'mol:protein length:178'), and for .sto a '#=GC RF' line with "
+    "'#=GS ... DE' lines in row order. See docs/source/template_how_to.md. ({reason})"
+)
+
+
+def sniff_template_alignment_format(
+    source: AlignmentSource, *, settings: AlignmentReaderSettings
+) -> None:
+    """Checks that a user-supplied alignment has the expected format.
+
+    Reads the first ``_SNIFF_ROWS`` hit rows. An empty file passes; rows with a
+    defect are skipped (the filter drops them one by one).
+
+    Raises:
+        ValueError: if the file cannot be opened, ends early within these rows, or
+            one of them does not have the hit form.
+    """
+    try:
+        with open_alignment_reader(source, settings=settings) as reader:
+            rows = reader.read(_SNIFF_ROWS)
+            truncated_at = reader.truncated_at
+    except AlignmentReadError as e:
+        raise ValueError(_FORMAT_MESSAGE.format(path=source.path, reason=e)) from e
+
+    if truncated_at is not None and truncated_at <= _SNIFF_ROWS:
+        reason = (
+            f"rows end at hit row {truncated_at}: a row is missing from a block, "
+            "named differently across blocks, or its '#=GS' line is out of order"
+        )
+        raise ValueError(_FORMAT_MESSAGE.format(path=source.path, reason=reason))
+    for row in rows:
+        if row.defect is None and not hit_grammar_matches(row.name, row.description):
+            header = f"{row.name} {row.description}".strip()
+            reason = f"hit row {row.row_index} {header!r} has no hit form"
+            raise ValueError(_FORMAT_MESSAGE.format(path=source.path, reason=reason))

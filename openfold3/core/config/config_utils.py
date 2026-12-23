@@ -120,3 +120,24 @@ CCD_SQLITE_BUILD_HINT = (
     "components.cif and set its .sqlite path, or leave the field unset to use "
     "biotite's bundled CCD."
 )
+
+
+def validate_ccd_path(value: str | Path | None) -> Path | None:
+    """Accepts an unset CCD path (biotite's bundled CCD) or a ``.sqlite`` CCD path;
+    an empty path or e.g. a ``components.cif`` is an error."""
+    if isinstance(value, str) and not value.strip():
+        raise ValueError(
+            f"The CCD path is empty ({value!r}). Set the path of a CCD SQLite, or "
+            "leave the field unset to use biotite's bundled CCD."
+        )
+    path = is_path_none(value)
+    if path is None or path.suffix == ".sqlite":
+        return path
+    raise ValueError(
+        f"{path}: CCD files are read from a CCD SQLite. {CCD_SQLITE_BUILD_HINT}"
+    )
+
+
+# The outer validator runs before the FilePath check, so a components.cif path that
+# does not exist gets the message above too
+CCDPathOrNone = Annotated[FilePathOrNone, BeforeValidator(validate_ccd_path)]

@@ -20,6 +20,7 @@ import os
 import pickle
 import warnings
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -31,6 +32,7 @@ from openfold3.core.data.io.sequence.template_alignment import (
     AlignmentStore,
     check_alignment_store,
     open_alignment_reader,
+    sqlite_chunks,
 )
 from openfold3.core.data.io.sequence.template_alignment.base import (
     EMPTY_ALIGNMENT_MARKER,
@@ -140,6 +142,16 @@ def test_meta_mismatch(tmp_path, meta, message):
         check_alignment_store(path)
     assert isinstance(e.value, ValueError)
     assert "convert_template_alignments.py" in str(e.value)
+
+
+def test_check_requires_zstd(store):
+    path, _ = store
+    with (
+        patch.object(sqlite_chunks, "zstd_available", lambda: False),
+        pytest.raises(AlignmentReadError, match="Python >= 3.14") as e,
+    ):
+        check_alignment_store(path)
+    assert e.value.reason is AlignmentErrorReason.ZSTD_UNAVAILABLE
 
 
 def test_lazy_connection_and_pickling(store):

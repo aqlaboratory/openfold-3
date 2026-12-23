@@ -16,15 +16,16 @@
 Inference class template for first inference pipeline prototype.
 """
 
+import functools
 import itertools
 import logging
 import random
 import traceback
 
+import numpy as np
 import pandas as pd
 import torch
 from biotite.structure import AtomArray
-from biotite.structure.io import pdbx
 from torch.utils.data import Dataset
 
 from openfold3.core.config.msa_pipeline_configs import MsaSampleProcessorInputInference
@@ -34,6 +35,8 @@ from openfold3.core.data.framework.single_datasets.abstract_single import (
 from openfold3.core.data.framework.single_datasets.dataset_utils import (
     pad_to_world_size,
 )
+from openfold3.core.data.io.sequence.template_alignment import AlignmentReaderSettings
+from openfold3.core.data.io.structure.ccd_sqlite import open_ccd
 from openfold3.core.data.pipelines.featurization.conformer import (
     featurize_reference_conformers_of3,
 )
@@ -50,6 +53,12 @@ from openfold3.core.data.pipelines.featurization.structure import (
 from openfold3.core.data.pipelines.featurization.template import (
     featurize_template_structures_of3,
 )
+from openfold3.core.data.pipelines.preprocessing.template_inference import (
+    ArraysOnlyMetadataView,
+    chain_template_input,
+    effective_max_hits,
+    user_set,
+)
 from openfold3.core.data.pipelines.sample_processing.conformer import (
     ProcessedReferenceMolecule,
 )
@@ -59,7 +68,16 @@ from openfold3.core.data.pipelines.sample_processing.msa import (
 from openfold3.core.data.pipelines.sample_processing.template import (
     process_template_structures_of3,
 )
-from openfold3.core.data.primitives.structure.component import BiotiteCCDWrapper
+from openfold3.core.data.pipelines.sample_processing.template_candidates import (
+    ChainTemplateInput,
+    TemplateAlignmentLocator,
+    TemplateCandidateProvider,
+    compute_release_date_cutoff,
+)
+from openfold3.core.data.primitives.sequence.template_hit_filter import (
+    TemplateHitFilter,
+    TemplateHitFilterSettings,
+)
 from openfold3.core.data.primitives.structure.query import (
     StructureWithReferenceMolecules,
     structure_with_ref_mols_from_query,
@@ -108,27 +126,74 @@ class InferenceDataset(Dataset):
             )
         )
 
-        # Templates
+        # Pocket sampling
+        self.pocket_sampling_settings = dataset_config.pocket_sampling
+
+        # CCD SQLite, or biotite's bundled CCD if unset. Only the meta row is read
+        # here; components are read on first lookup and only the path is pickled
+        self.ccd = open_ccd(dataset_config.ccd_file_path)
+
+        # Templates, selected online from the template inputs prepared by
+        # prepare_data (prepare_inference_template_inputs)
         self.template_settings = dataset_config.template
         self.template_preprocessor_settings = (
             dataset_config.template_preprocessor_settings
         )
-        if self.template_preprocessor_settings.preparse_structures:
-            self.template_preprocessor_settings.structure_file_format = "npz"
-
-        # Pocket sampling
-        self.pocket_sampling_settings = dataset_config.pocket_sampling
-
-        # Parse CCD
-        if dataset_config.ccd_file_path is not None:
-            logger.debug("Parsing CCD file.")
-            self.ccd = pdbx.CIFFile.read(dataset_config.ccd_file_path)
-        else:
-            self.ccd = BiotiteCCDWrapper()
+        self.use_templates = dataset_config.use_templates
+        self._init_templates()
 
         # Create individual datapoint cache (allows rerunning the same query with
         # different seeds)
         self.create_datapoint_cache()
+
+    def _init_templates(self) -> None:
+        """Sets up the template structure sources and the candidate provider."""
+        template = self.template_settings
+        tps = self.template_preprocessor_settings
+        user_arrays = tps.structure_array_directory
+        user_structures = user_set(tps, "structure_directory")
+        structure_format = tps.structure_file_format
+        # Structure arrays first, then mmCIF files (the order records were built in)
+        self.template_structure_sources = tuple(
+            (directory, file_format)
+            for directory, file_format in (
+                (user_arrays, "npz"),
+                (tps.run_structure_array_directory, "npz"),
+                (user_structures, structure_format),
+                (tps.run_structure_directory, structure_format),
+            )
+            if directory is not None
+        )
+        if not self.use_templates:
+            self.template_candidate_provider = None
+            return
+
+        metadata_paths = [
+            path
+            for path in (tps.metadata_path, tps.run_metadata_path)
+            if path is not None
+        ]
+        self.template_candidate_provider = TemplateCandidateProvider(
+            locator=TemplateAlignmentLocator(),
+            metadata_paths=metadata_paths,
+            filter=TemplateHitFilter(
+                TemplateHitFilterSettings(**template.filter.model_dump()),
+                structure_mode=None,
+            ),
+            reader_settings=AlignmentReaderSettings(),
+            cache_settings=template.cache,
+            cif_direct_min_score=tps.cif_direct_min_score,
+            # Global records count as available only through the global arrays
+            global_metadata_view=(
+                functools.partial(
+                    ArraysOnlyMetadataView, arrays_configured=user_arrays is not None
+                )
+                if tps.metadata_path is not None
+                else None
+            ),
+            ccd_file_path=tps.ccd_file_path,
+            letters_from_ccd=tps.metadata_path is None,
+        )
 
     def create_datapoint_cache(self) -> None:
         qids = self.query_cache.keys()
@@ -258,38 +323,60 @@ class InferenceDataset(Dataset):
         return msa_features
 
     def create_template_features(
-        self, query: Query, atom_array: AtomArray, n_tokens: int, *args, **kwargs
+        self,
+        query: Query,
+        atom_array: AtomArray,
+        n_tokens: int,
+        rng: random.Random | None = None,
     ) -> dict:
-        """Creates the template features."""
+        """Creates the template features (no network access)."""
+        template = self.template_settings
+        tps = self.template_preprocessor_settings
+        provider = self.template_candidate_provider
 
-        # Expand pre-chain template data
-        assembly_data = {}
-        for chain in query.chains:
-            for chain_id in chain.chain_ids:
-                assembly_data[chain_id] = {
-                    "template_ids": chain.template_entry_chain_ids,
-                    "cache_entry_file_path": chain.template_alignment_file_path,
-                }
+        chain_inputs: dict[str, ChainTemplateInput] = {}
+        if provider is not None:
+            for chain in query.chains:
+                chain_input = chain_template_input(chain, tps)
+                if chain_input is not None:
+                    chain_inputs.update(dict.fromkeys(chain.chain_ids, chain_input))
 
-        # Sample processing
         template_slice_collection = process_template_structures_of3(
             atom_array=atom_array,
-            n_templates=self.template_settings.n_templates,
-            take_top_k=self.template_settings.take_top_k,
-            min_n_tokens_per_chain=self.template_settings.min_n_tokens_per_chain,
-            template_cache_directory=self.template_preprocessor_settings.cache_directory,
-            assembly_data=assembly_data,
-            template_structures_directory=self.template_preprocessor_settings.structure_directory,
-            template_structure_array_directory=self.template_preprocessor_settings.structure_array_directory,
-            template_file_format=self.template_preprocessor_settings.structure_file_format,
+            n_templates=template.n_templates,
+            take_top_k=template.take_top_k,
+            min_n_tokens_per_chain=template.min_n_tokens_per_chain,
+            chain_inputs=chain_inputs,
+            candidate_provider=provider,
+            release_date_cutoff=compute_release_date_cutoff(
+                None,
+                template.max_release_date,
+                template.min_release_date_diff_days,
+            ),
+            max_hits=effective_max_hits(template),
+            # One draw from the datapoint's generator (or numpy's global one)
+            rng=(
+                None
+                if template.take_top_k or template.n_templates == 0 or provider is None
+                else np.random.default_rng(
+                    rng.getrandbits(63)
+                    if rng is not None
+                    else np.random.randint(0, 2**63 - 1, dtype=np.int64)
+                )
+            ),
+            template_structure_sources=self.template_structure_sources,
+            chain_cache=provider.chain_cache if provider is not None else None,
             ccd=self.ccd,
+            sample_id=query.query_name,
         )
 
         # Featurization
         template_features = featurize_template_structures_of3(
             template_slice_collection=template_slice_collection,
-            n_templates=self.template_settings.n_templates,
+            n_templates=template.n_templates,
             n_tokens=n_tokens,
+            letter_table=provider.letters if provider is not None else None,
+            sample_id=query.query_name,
         )
 
         return template_features
@@ -320,9 +407,9 @@ class InferenceDataset(Dataset):
         configuration: RDKit conformer generation (stdlib) and reference-coordinate
         augmentation (torch). ``None`` falls back to the ambient generators.
 
-        The numpy draws under ``template.take_top_k=False`` and
-        ``msa.subsample_main=True`` are not threaded; both default off for inference,
-        so overriding either makes that draw depend on ambient numpy state again.
+        The numpy draw under ``msa.subsample_main=True`` is not threaded; it defaults
+        off for inference, so overriding it makes that draw depend on ambient numpy
+        state again. Template draws (``template.take_top_k=False``) use ``rng``.
         """
 
         features = {}
@@ -356,7 +443,7 @@ class InferenceDataset(Dataset):
 
         # Template features
         template_features = self.create_template_features(
-            query, preprocessed_atom_array, n_tokens
+            query, preprocessed_atom_array, n_tokens, rng=rng
         )
         features.update(template_features)
 

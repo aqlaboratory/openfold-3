@@ -136,11 +136,11 @@ The custom annotations are:
 
 ## Training Cache
 
-The training cache (`training_cache.json`) selects and enriches a subset of the metadata cache for training. It adds clustering information (for balanced sampling) and MSA/template pointers.
+The training cache (`training_cache.json`) selects and enriches a subset of the metadata cache for training. It adds clustering information (for balanced sampling) and MSA pointers.
 
 Script: [scripts/data_preprocessing/create_pdb-weighted_training_dataset_cache.py](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/create_pdb-weighted_training_dataset_cache.py)
 
-The example below shows the final form of a training cache entry, after template IDs have been added by the [template preprocessing step](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/preprocess_template_alignments_new_of3.py):
+The example below shows the final form of a training cache entry:
 
 ```json
 "1a3n": {
@@ -154,13 +154,6 @@ The example below shows the final form of a training cache entry, after template
             "molecule_type": "PROTEIN",
             "reference_mol_id": null,
             "alignment_representative_id": "7pch_A",
-            "template_ids": [
-                "2lhb_A",
-                "1vhb_A",
-                "1flp_A",
-                "1ash_A",
-                "1eca_A"
-            ],
             "cluster_id": "12193",
             "cluster_size": 821
         },
@@ -171,7 +164,6 @@ The example below shows the final form of a training cache entry, after template
             "molecule_type": "LIGAND",
             "reference_mol_id": "HEM",
             "alignment_representative_id": null,
-            "template_ids": null,
             "cluster_id": "42685",
             "cluster_size": 9925
         }
@@ -187,12 +179,12 @@ The example below shows the final form of a training cache entry, after template
 
 Additional fields compared to the metadata cache:
 
-| Field                         | Description                                                                                                                     |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `alignment_representative_id` | Name of the corresponding MSA NPZ file in the alignment cache.                                                                  |
-| `template_ids`                | Template chain IDs to sample from during training. Added by the template preprocessing step; `null` for non-protein/RNA chains. |
-| `cluster_id`                  | Cluster assignment for this chain/interface.                                                                                    |
-| `cluster_size`                | Number of members in the cluster.                                                                                               |
+| Field                         | Description                                                                                                |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `alignment_representative_id` | Name of the corresponding MSA NPZ file in the alignment cache.                                             |
+| `template_ids`                | Deprecated. Ignored since templates are selected online; not written by new caches; old caches still load. |
+| `cluster_id`                  | Cluster assignment for this chain/interface.                                                               |
+| `cluster_size`                | Number of members in the cluster.                                                                          |
 
 ### Training Cache Reference Molecule Data
 
@@ -239,11 +231,6 @@ Example entry (subset of `7vl5` showing one protein chain, one ligand chain, and
             "molecule_type": "PROTEIN",
             "reference_mol_id": null,
             "alignment_representative_id": "7vl6_A",
-            "template_ids": [
-                "5gsl_A",
-                "5gsl_B",
-                "6jow_A"
-            ],
             "cluster_id": "2024",
             "cluster_size": null,
             "low_homology": true,
@@ -259,7 +246,6 @@ Example entry (subset of `7vl5` showing one protein chain, one ligand chain, and
             "molecule_type": "LIGAND",
             "reference_mol_id": "BOG",
             "alignment_representative_id": null,
-            "template_ids": null,
             "cluster_id": "5086",
             "cluster_size": null,
             "low_homology": false,

@@ -18,9 +18,9 @@ from abc import ABC
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import torch
 from biotite.structure import AtomArray
-from biotite.structure.io import pdbx
 
 from openfold3.core.config.msa_pipeline_configs import MsaSampleProcessorInputTrain
 from openfold3.core.data.framework.single_datasets.abstract_single import (
@@ -28,6 +28,8 @@ from openfold3.core.data.framework.single_datasets.abstract_single import (
     register_dataset,
 )
 from openfold3.core.data.io.dataset_cache import read_datacache
+from openfold3.core.data.io.sequence.template_alignment import AlignmentReaderSettings
+from openfold3.core.data.io.structure.ccd_sqlite import CCDLike, open_ccd
 from openfold3.core.data.pipelines.featurization.conformer import (
     featurize_reference_conformers_of3,
 )
@@ -54,11 +56,23 @@ from openfold3.core.data.pipelines.sample_processing.structure import (
 from openfold3.core.data.pipelines.sample_processing.template import (
     process_template_structures_of3,
 )
+from openfold3.core.data.pipelines.sample_processing.template_candidates import (
+    ChainTemplateInput,
+    TemplateAlignmentLocator,
+    TemplateCandidateProvider,
+    check_template_resources,
+    compute_release_date_cutoff,
+    template_structure_mode,
+)
 from openfold3.core.data.primitives.permutation.mol_labels import (
     separate_cropped_and_gt,
 )
 from openfold3.core.data.primitives.quality_control.logging_utils import (
     log_runtime_memory,
+)
+from openfold3.core.data.primitives.sequence.template_hit_filter import (
+    TemplateHitFilter,
+    TemplateHitFilterSettings,
 )
 from openfold3.core.data.primitives.structure.tokenization import add_token_positions
 
@@ -113,9 +127,6 @@ class BaseOF3Dataset(SingleDataset, ABC):
                 self.alignment_index = json.load(f)
         else:
             self.alignment_index = None
-        self.template_cache_directory = (
-            dataset_config.dataset_paths.template_cache_directory
-        )
         self.template_structures_directory = (
             dataset_config.dataset_paths.template_structures_directory
         )
@@ -123,6 +134,20 @@ class BaseOF3Dataset(SingleDataset, ABC):
             dataset_config.dataset_paths.template_structure_array_directory
         )
         self.template_file_format = dataset_config.dataset_paths.template_file_format
+        # Templates come from one structure source: arrays, or raw mmCIF files
+        self.template_structure_mode = template_structure_mode(
+            dataset_config.dataset_paths
+        )
+        if self.template_structure_mode == "arrays":
+            self.template_structure_sources: tuple[tuple[Path, str], ...] = (
+                (self.template_structure_array_directory, self.template_file_format),
+            )
+        elif self.template_structure_mode == "cif":
+            self.template_structure_sources = (
+                (self.template_structures_directory, self.template_file_format),
+            )
+        else:
+            self.template_structure_sources = ()
         self.reference_molecule_directory = (
             dataset_config.dataset_paths.reference_molecule_directory
         )
@@ -160,11 +185,18 @@ class BaseOF3Dataset(SingleDataset, ABC):
 
         # Only used if template structures are not preprocessed
         # Lazy-loaded so the dataset is picklable (forkserver)
-        self._ccd = None
+        self._ccd: CCDLike | None = None
         self._ccd_file = (
             dataset_config.dataset_paths.ccd_file
             if dataset_config.dataset_paths.template_structures_directory is not None
             else None
+        )
+
+        # Template candidates are selected online from the template alignments. The
+        # template files are checked here, once, in the process that builds the
+        # dataset; workers open them on first use
+        self.template_candidate_provider = self._build_template_candidate_provider(
+            dataset_config
         )
 
         # Dataset configuration
@@ -179,10 +211,63 @@ class BaseOF3Dataset(SingleDataset, ABC):
         self.debug_mode = dataset_config.debug_mode
 
     @property
-    def ccd(self):
+    def ccd(self) -> CCDLike | None:
         if self._ccd is None and self._ccd_file is not None:
-            self._ccd = pdbx.CIFFile.read(self._ccd_file)
+            self._ccd = open_ccd(self._ccd_file)
         return self._ccd
+
+    def _build_template_candidate_provider(
+        self, dataset_config: Any
+    ) -> TemplateCandidateProvider | None:
+        """The template candidate provider of the dataset, or None without
+        templates."""
+        # Imported here: the config module imports the data module
+        from openfold3.projects.of3_all_atom.config.dataset_configs import (
+            TEMPLATE_ALIGNMENT_FILENAMES,
+        )
+
+        paths = dataset_config.dataset_paths
+        template = dataset_config.template
+        mode = self.template_structure_mode
+        # The config requires all template paths or none
+        if mode is None:
+            return None
+
+        check_template_resources(paths, mode)
+        return TemplateCandidateProvider(
+            locator=TemplateAlignmentLocator(
+                store_path=paths.template_alignment_db_path,
+                root=paths.template_alignment_directory,
+                filenames=TEMPLATE_ALIGNMENT_FILENAMES,
+            ),
+            metadata_paths=[paths.template_metadata_path],
+            filter=TemplateHitFilter(
+                TemplateHitFilterSettings(**template.filter.model_dump()),
+                structure_mode=mode,
+            ),
+            reader_settings=AlignmentReaderSettings(
+                require_query=True, empty_requires_marker=True
+            ),
+            cache_settings=template.cache,
+        )
+
+    def _template_chain_inputs(self, pdb_id: str) -> dict[str, ChainTemplateInput]:
+        """The template input of each chain with an alignment representative (only
+        protein chains get templates)."""
+        fields = self.fetch_fields_for_chains(
+            pdb_id=pdb_id,
+            fields=["alignment_representative_id", "entity_id"],
+            # Monomer chain data has no entity ID
+            defaults=[None, 1],
+        )
+        return {
+            chain_id: ChainTemplateInput(
+                alignment_key=chain_fields["alignment_representative_id"],
+                entity_id=int(chain_fields["entity_id"]),
+            )
+            for chain_id, chain_fields in fields.items()
+            if chain_fields["alignment_representative_id"] is not None
+        }
 
     @log_runtime_memory(runtime_dict_key="runtime-create-structure-features")
     def create_structure_features(
@@ -279,29 +364,53 @@ class BaseOF3Dataset(SingleDataset, ABC):
     @log_runtime_memory(runtime_dict_key="runtime-create-template-features")
     def create_template_features(self, pdb_id: str, atom_array: AtomArray) -> dict:
         """Creates the template features."""
+        template = self.template
+        provider = self.template_candidate_provider
+        take_top_k = template.take_top_k
+        max_hits = template.n_templates if take_top_k else template.max_hits
+        # Exactly one draw from the (per-datapoint seeded) global random state, made
+        # first, so that the draws do not depend on anything below
+        rng = (
+            np.random.default_rng(np.random.randint(0, 2**63 - 1, dtype=np.int64))
+            if provider is not None and not take_top_k and template.n_templates > 0
+            else None
+        )
+        chain_inputs, cutoff = {}, None
+        if provider is not None:
+            # The structure's release date is read only if the cutoff needs it
+            query_date = (
+                getattr(self.dataset_cache.structure_data[pdb_id], "release_date", None)  # type: ignore[attr-defined]
+                if template.min_release_date_diff_days is not None
+                else None
+            )
+            cutoff = compute_release_date_cutoff(
+                query_date,
+                template.max_release_date,
+                template.min_release_date_diff_days,
+            )
+            chain_inputs = self._template_chain_inputs(pdb_id)
 
         template_slice_collection = process_template_structures_of3(
             atom_array=atom_array,
-            n_templates=self.template.n_templates,
-            take_top_k=self.template.take_top_k,
-            min_n_tokens_per_chain=self.template.min_n_tokens_per_chain,
-            template_cache_directory=self.template_cache_directory,
-            assembly_data=self.fetch_fields_for_chains(
-                pdb_id=pdb_id,
-                fields=["alignment_representative_id", "template_ids"],
-                defaults=[None, []],
-            ),
-            template_structures_directory=self.template_structures_directory,
-            template_structure_array_directory=self.template_structure_array_directory,
-            template_file_format=self.template_file_format,
+            n_templates=template.n_templates,
+            take_top_k=take_top_k,
+            min_n_tokens_per_chain=template.min_n_tokens_per_chain,
+            chain_inputs=chain_inputs,
+            candidate_provider=provider,
+            release_date_cutoff=cutoff,
+            max_hits=max_hits,
+            rng=rng,
+            template_structure_sources=self.template_structure_sources,
             ccd=self.ccd,
-            use_roda_monomer_format=self.use_roda_monomer_format,
+            sample_id=pdb_id,
         )
 
         template_features = featurize_template_structures_of3(
             template_slice_collection=template_slice_collection,
-            n_templates=self.template.n_templates,
+            n_templates=template.n_templates,
             n_tokens=self.n_tokens,
+            letter_table=provider.letters if provider is not None else None,
+            sample_id=pdb_id,
         )
 
         return template_features

@@ -911,6 +911,7 @@ class InferenceExperimentRunner(ExperimentRunner):
             template=self.dataset_config_kwargs.template,
             template_preprocessor_settings=self.experiment_config.template_preprocessor_settings,
             pocket_sampling=self.dataset_config_kwargs.pocket_sampling,
+            use_templates=self.use_templates,
             skip_datapoints=self.skip_datapoints,
         )
         inference_spec = InferenceDatasetSpec(config=inference_config)

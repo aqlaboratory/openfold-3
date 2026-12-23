@@ -12,14 +12,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import datetime
 import textwrap
 from types import SimpleNamespace
 from unittest.mock import PropertyMock, patch
 
 import pytest
+from pydantic import ValidationError
 
 from openfold3.core.config import config_utils
 from openfold3.core.data.framework.data_module import (
+    DataModule,
     DataModuleConfig,
     InferenceDataModule,
 )
@@ -27,8 +30,13 @@ from openfold3.core.data.pipelines.preprocessing.template import (
     TemplatePreprocessorSettings,
 )
 from openfold3.core.data.tools.colabfold_msa_server import MsaComputationSettings
+from openfold3.projects.of3_all_atom.config.dataset_config_components import (
+    InferenceTemplateSettings,
+)
 from openfold3.projects.of3_all_atom.config.dataset_configs import (
     DATASET_CONFIG_REGISTRY,
+    TEMPLATE_ALIGNMENT_FILENAMES,
+    InferenceDatasetConfigKwargs,
     InferenceDatasetSpec,
     InferenceJobConfig,
     TrainingDatasetPaths,
@@ -47,6 +55,7 @@ def test_register_dataset_config_returns_decorated_class():
 
 class TestOF3DatasetConfigConstruction:
     def test_load_pdb_weighted_config(self, tmp_path):
+        template_files = _template_files(tmp_path)
         test_dummy_file = tmp_path / "test.json"
         test_dummy_file.write_text("test")
         test_yaml_str = textwrap.dedent(f"""\
@@ -74,10 +83,11 @@ class TestOF3DatasetConfigConstruction:
                     target_structure_file_format: npz
                     target_structures_directory: {tmp_path}
                     reference_molecule_directory: {tmp_path}
-                    template_cache_directory: {tmp_path}
-                    template_structures_directory: {tmp_path}
+                    template_alignment_db_path: {template_files["store"]}
+                    template_metadata_path: {template_files["index"]}
+                    template_structures_directory: {tmp_path} 
                     template_file_format: cif
-                    ccd_file: None
+                    ccd_file: {template_files["ccd"]}
         """)
         test_yaml_file = tmp_path / "runner.yml"
         test_yaml_file.write_text(test_yaml_str)
@@ -123,10 +133,11 @@ class TestOF3DatasetConfigConstruction:
                     "target_structures_directory": tmp_path,
                     "target_structure_file_format": "npz",
                     "reference_molecule_directory": tmp_path,
-                    "template_cache_directory": tmp_path,
+                    "template_alignment_db_path": template_files["store"],
+                    "template_metadata_path": template_files["index"],
                     "template_structures_directory": tmp_path,
                     "template_file_format": "cif",
-                    "ccd_file": None,
+                    "ccd_file": template_files["ccd"],
                 },
             },
         }
@@ -134,6 +145,7 @@ class TestOF3DatasetConfigConstruction:
         assert expected_dataset_config == actual_config
 
     def test_load_protein_monomer_dataset_config(self, tmp_path):
+        template_files = _template_files(tmp_path)
         test_dummy_file = tmp_path / "test.json"
         test_dummy_file.write_text("test")
         test_yaml_str = textwrap.dedent(f"""\
@@ -149,10 +161,11 @@ class TestOF3DatasetConfigConstruction:
                     target_structure_file_format: npz
                     target_structures_directory: {tmp_path}
                     reference_molecule_directory: {tmp_path}
-                    template_cache_directory: {tmp_path}
-                    template_structures_directory: {tmp_path}
+                    template_alignment_db_path: {template_files["store"]}
+                    template_metadata_path: {template_files["index"]}
+                    template_structures_directory: {tmp_path} 
                     template_file_format: cif
-                    ccd_file: None
+                    ccd_file: {template_files["ccd"]}
         """)
         test_yaml_file = tmp_path / "runner.yml"
         test_yaml_file.write_text(test_yaml_str)
@@ -182,10 +195,11 @@ class TestOF3DatasetConfigConstruction:
                     "target_structures_directory": tmp_path,
                     "target_structure_file_format": "npz",
                     "reference_molecule_directory": tmp_path,
-                    "template_cache_directory": tmp_path,
+                    "template_alignment_db_path": template_files["store"],
+                    "template_metadata_path": template_files["index"],
                     "template_structures_directory": tmp_path,
                     "template_file_format": "cif",
-                    "ccd_file": None,
+                    "ccd_file": template_files["ccd"],
                 },
             },
         }
@@ -193,6 +207,7 @@ class TestOF3DatasetConfigConstruction:
         assert expected_config == actual_config
 
     def test_load_disordered_pdb_dataset_config(self, tmp_path):
+        template_files = _template_files(tmp_path)
         test_dummy_file = tmp_path / "test.json"
         test_dummy_file.write_text("test")
         test_yaml_str = textwrap.dedent(f"""\
@@ -208,8 +223,9 @@ class TestOF3DatasetConfigConstruction:
                     target_structure_file_format: npz
                     target_structures_directory: {tmp_path}
                     reference_molecule_directory: {tmp_path}
-                    template_cache_directory: {tmp_path}
-                    template_structure_array_directory: {tmp_path}
+                    template_alignment_db_path: {template_files["store"]}
+                    template_metadata_path: {template_files["index"]}
+                    template_structure_array_directory: {tmp_path} 
                     template_file_format: npz
                     ccd_file: None
         """)
@@ -231,7 +247,8 @@ class TestOF3DatasetConfigConstruction:
                     "target_structures_directory": tmp_path,
                     "target_structure_file_format": "npz",
                     "reference_molecule_directory": tmp_path,
-                    "template_cache_directory": tmp_path,
+                    "template_alignment_db_path": template_files["store"],
+                    "template_metadata_path": template_files["index"],
                     "template_structure_array_directory": tmp_path,
                     "template_file_format": "npz",
                     "ccd_file": None,
@@ -343,6 +360,7 @@ class TestOF3DatasetConfigConstruction:
                     "template_structures_directory": tmp_path,
                     "template_structure_array_directory": None,
                     "template_file_format": "pkl",
+                    **_template_inputs(tmp_path),
                 }
             )
 
@@ -363,6 +381,7 @@ class TestOF3DatasetConfigConstruction:
                     "template_structures_directory": None,
                     "template_structure_array_directory": tmp_path,
                     "template_file_format": "cif",
+                    **_template_inputs(tmp_path),
                 }
             )
 
@@ -400,7 +419,7 @@ class TestInferenceConfigConstruction:
 
         inference_config = InferenceJobConfig(
             query_set=inference_set,
-            template_preprocessor_settings=TemplatePreprocessorSettings(mode="predict"),
+            template_preprocessor_settings=TemplatePreprocessorSettings(),
         )
         inference_spec = InferenceDatasetSpec(config=inference_config)
         dataset_specs = [inference_spec]
@@ -469,3 +488,222 @@ class TestInferenceConfigConstruction:
             data_module.inference_config.template_preprocessor_settings
             is rank_zero_template_settings
         )
+
+
+def _template_files(tmp_path) -> dict:
+    """Template input files of a dataset (empty files, as only paths are checked)."""
+    files = {
+        "store": tmp_path / "pdb_full.sqlite",
+        "index": tmp_path / "template_metadata.sqlite",
+        "ccd": tmp_path / "components.sqlite",
+    }
+    for path in files.values():
+        path.touch()
+    return files
+
+
+def _template_inputs(tmp_path) -> dict:
+    """The alignment source and metadata index of a dataset with templates."""
+    files = _template_files(tmp_path)
+    return {
+        "template_alignment_db_path": files["store"],
+        "template_metadata_path": files["index"],
+    }
+
+
+def _dataset_paths(tmp_path, **template_paths) -> dict:
+    cache_file = tmp_path / "cache.json"
+    cache_file.write_text("{}")
+    return {
+        "alignments_directory": None,
+        "alignment_array_directory": tmp_path,
+        "dataset_cache_file": cache_file,
+        "target_structures_directory": tmp_path,
+        "target_structure_file_format": "npz",
+        "reference_molecule_directory": tmp_path,
+        **template_paths,
+    }
+
+
+def _validate_dataset_config(dataset_class: str, tmp_path, **config):
+    config.setdefault("dataset_paths", _dataset_paths(tmp_path))
+    return DATASET_CONFIG_REGISTRY.get(dataset_class).model_validate(
+        {"name": "dataset", **config}
+    )
+
+
+_CUTOFF_2021 = datetime.date(2021, 9, 30)
+_INFERENCE_CHAIN_CACHE_BYTES = 512 * 2**20
+
+
+@pytest.mark.filterwarnings("ignore:No template paths provided")
+class TestTemplateDatasetDefaults:
+    @pytest.mark.parametrize(
+        "dataset_class, take_top_k, max_release_date, min_release_date_diff_days",
+        [
+            ("WeightedPDBDataset", False, None, 60),
+            ("DisorderedPDBDataset", False, None, 60),
+            ("ValidationPDBDataset", True, _CUTOFF_2021, None),
+            ("ProteinMonomerDataset", False, datetime.date(2018, 4, 30), None),
+            ("RNAMonomerDataset", False, None, None),
+        ],
+    )
+    def test_partial_update_keeps_dataset_defaults(
+        self,
+        tmp_path,
+        dataset_class,
+        take_top_k,
+        max_release_date,
+        min_release_date_diff_days,
+    ):
+        template = _validate_dataset_config(
+            dataset_class, tmp_path, template={"filter": {"min_hit_length": 8}}
+        ).template
+
+        assert template.take_top_k is take_top_k
+        assert template.max_release_date == max_release_date
+        assert template.min_release_date_diff_days == min_release_date_diff_days
+        assert template.n_templates == 4
+        assert template.max_hits == 20
+        assert template.filter.min_hit_length == 8
+        assert template.filter.max_subsequence_ratio == 0.95
+        assert template.filter.min_resolved_fraction == 0.10
+        assert template.cache.template_chain_cache_max_bytes == 0
+
+    def test_explicit_null_turns_a_default_cutoff_off(self, tmp_path):
+        template = _validate_dataset_config(
+            "ValidationPDBDataset", tmp_path, template={"max_release_date": None}
+        ).template
+
+        assert template.max_release_date is None
+
+
+class TestTemplateInferenceDefaults:
+    def test_partial_template_update_keeps_inference_defaults(self):
+        template = InferenceDatasetConfigKwargs.model_validate(
+            {"template": {"filter": {"min_hit_length": 8}}}
+        ).template
+
+        assert template.take_top_k is True
+        assert template.max_release_date is None
+        assert (
+            template.cache.template_chain_cache_max_bytes
+            == _INFERENCE_CHAIN_CACHE_BYTES
+        )
+        assert template.n_templates == 4
+        assert template.filter.min_hit_length == 8
+        assert template.filter.max_subsequence_ratio == 0.95
+
+    @pytest.mark.parametrize(
+        "config_class", [InferenceDatasetConfigKwargs, InferenceTemplateSettings]
+    )
+    def test_release_date_diff_is_rejected_at_inference(self, config_class):
+        """Inference queries have no release date, so the setting cannot apply.
+
+        The settings class itself rejects it, so every config section that declares
+        it does too.
+        """
+        data = {"min_release_date_diff_days": 60}
+        if config_class is not InferenceTemplateSettings:
+            data = {"template": data}
+
+        with pytest.raises(ValidationError, match="min_release_date_diff_days"):
+            config_class.model_validate(data)
+
+
+@pytest.mark.filterwarnings("ignore:No template paths provided")
+class TestTemplateDatasetPaths:
+    def test_template_alignment_file_order(self):
+        assert TEMPLATE_ALIGNMENT_FILENAMES == (
+            "hmm_output.sto.zst",
+            "hmm_output.sto",
+            "hmm_output.a3m.zst",
+            "hmm_output.a3m",
+        )
+
+    def test_one_alignment_source(self, tmp_path):
+        store = tmp_path / "pdb_full.sqlite"
+        store.touch()
+
+        with pytest.raises(ValidationError, match="not both"):
+            TrainingDatasetPaths.model_validate(
+                _dataset_paths(
+                    tmp_path,
+                    template_alignment_db_path=str(store),
+                    template_alignment_directory=str(tmp_path),
+                )
+            )
+
+
+@pytest.mark.filterwarnings("ignore:No template paths provided")
+class TestTemplatePathRules:
+    @pytest.mark.parametrize("value", ["{tmp}", None], ids=str)
+    def test_template_cache_directory_is_an_error(self, tmp_path, value):
+        cache_directory = value.format(tmp=tmp_path) if value else value
+
+        with pytest.raises(ValidationError, match="template_cache_directory"):
+            TrainingDatasetPaths.model_validate(
+                _dataset_paths(tmp_path, template_cache_directory=cache_directory)
+            )
+
+    @pytest.mark.parametrize("given", [("store",), ("index", "arrays")], ids="+".join)
+    def test_incomplete_template_paths_are_an_error(self, tmp_path, given):
+        files = _template_files(tmp_path)
+        template_paths = {
+            "store": {"template_alignment_db_path": files["store"]},
+            "index": {"template_metadata_path": files["index"]},
+            "arrays": {
+                "template_structure_array_directory": tmp_path,
+                "template_file_format": "npz",
+            },
+        }
+
+        with pytest.raises(ValidationError, match="Incomplete template paths"):
+            TrainingDatasetPaths.model_validate(
+                _dataset_paths(
+                    tmp_path,
+                    **{k: v for name in given for k, v in template_paths[name].items()},
+                )
+            )
+
+    def _cif_paths(self, tmp_path) -> dict:
+        return _dataset_paths(
+            tmp_path,
+            **_template_inputs(tmp_path),
+            template_structures_directory=tmp_path,
+            template_file_format="cif",
+            ccd_file=_template_files(tmp_path)["ccd"],
+        )
+
+    def test_raw_template_structures_must_be_mmcif(self, tmp_path):
+        with pytest.raises(ValidationError, match="must be mmCIF files"):
+            TrainingDatasetPaths.model_validate(
+                {**self._cif_paths(tmp_path), "template_file_format": "pdb"}
+            )
+
+    def test_datasets_in_different_structure_modes_are_an_error(self, tmp_path):
+        arrays_paths = _dataset_paths(
+            tmp_path,
+            **_template_inputs(tmp_path),
+            template_structure_array_directory=tmp_path,
+            template_file_format="npz",
+        )
+        cif_paths = self._cif_paths(tmp_path)
+        data_config = DataModuleConfig(
+            datasets=[
+                TrainingDatasetSpec(
+                    name=name,
+                    dataset_class="WeightedPDBDataset",
+                    mode="train",
+                    weight=0.5,
+                    config={"dataset_paths": paths},
+                )
+                for name, paths in (("arrays", arrays_paths), ("cifs", cif_paths))
+            ],
+            batch_size=1,
+            epoch_len=1,
+            num_epochs=1,
+        )
+
+        with pytest.raises(ValueError, match="arrays: arrays; cif: cifs"):
+            DataModule(data_config)

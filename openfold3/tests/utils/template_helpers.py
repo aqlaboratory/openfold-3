@@ -48,10 +48,7 @@ from openfold3.core.data.io.structure.template_metadata import (
     TemplateMetadataInfo,
     write_template_metadata_sqlite,
 )
-from openfold3.core.data.primitives.structure.template import (
-    TemplateCacheEntry,
-    TemplateCandidate,
-)
+from openfold3.core.data.primitives.structure.template import TemplateCandidate
 from openfold3.core.data.resources.ccd_one_letter import (
     letter_table_sha1 as compute_letter_table_sha1,
 )
@@ -869,36 +866,246 @@ def make_query_atom_array(
     return atom_array
 
 
-#: Query of the training template fixture and its templates: each template is the
-#: query with a few substitutions, so none is a subsequence of the query
-TRAINING_QUERY = "MKTAYIAKQRGSLEVFHNWPDCAKTIRGLV"
+def write_template_structures(
+    root: Path,
+    ccd,
+    entries: Mapping[str, Sequence["SyntheticChain"]],
+    *,
+    release_dates: Mapping[str, str] | None = None,
+    arrays: bool = True,
+) -> tuple[dict[tuple[str, str], TemplateChainMetadata], Path, Path]:
+    """Writes synthetic template entries as mmCIF files (and structure arrays).
+
+    Returns:
+        The records by ``(pdb_id, label chain)`` (``has_array`` iff arrays are
+        written), the mmCIF directory and the structure array directory.
+    """
+    import dataclasses as _dataclasses
+
+    from openfold3.core.data.io.structure.atom_array import write_atomarray_to_npz
+    from openfold3.core.data.io.structure.template_metadata import (
+        build_entry_metadata_from_cif,
+    )
+
+    cif_dir = Path(root) / "mmcifs"
+    array_dir = Path(root) / "arrays"
+    cif_dir.mkdir(parents=True, exist_ok=True)
+    array_dir.mkdir(parents=True, exist_ok=True)
+    records = {}
+    for pdb_id, chains in entries.items():
+        date_str = (release_dates or {}).get(pdb_id, "2000-01-01")
+        cif_path = write_synthetic_mmcif(
+            cif_dir / f"{pdb_id}.cif", chains, revision_dates=(date_str,)
+        )
+        built, cleaned = build_entry_metadata_from_cif(cif_path, ccd, ccd.letters)
+        for label, record in built.items():
+            if arrays:
+                path = array_dir / pdb_id / f"{pdb_id}_{label}.npz"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                write_atomarray_to_npz(cleaned[label], path)
+            records[(pdb_id, label)] = _dataclasses.replace(record, has_array=arrays)
+    return records, cif_dir, array_dir
 
 
-# Helpers of the per-chain template cache format, used by the old pipeline's tests
+def write_template_alignment(
+    path: Path, query: str, records: Iterable[TemplateChainMetadata]
+) -> Path:
+    """Writes an A3M alignment of the query with one hit row per record (aligned with
+    Kalign, in hmmsearch form)."""
+    from openfold3.core.data.pipelines.preprocessing.template_inference import (
+        kalign_hit_row,
+        write_alignment_a3m,
+    )
 
-TEMPLATE_ID = "1FOO_A"
+    rows = []
+    for record in records:
+        row = kalign_hit_row(query, record)
+        assert row is not None, record
+        rows.append(row)
+    write_alignment_a3m(Path(path), query, rows)
+    return Path(path)
 
 
-def make_cache_entry(
-    idx_map, *, index: int = 0, release_date: str = "2000-01-01"
-) -> TemplateCacheEntry:
-    """Build a TemplateCacheEntry from a query<->template residue index map."""
-    return TemplateCacheEntry(
-        index=index, release_date=release_date, idx_map=np.asarray(idx_map)
+def template_metadata_for(
+    tmp_path: Path, records: Iterable[TemplateChainMetadata], ccd, **kwargs
+) -> Path:
+    """A template metadata index of records built with the CCD SQLite's letters."""
+    return metadata_sqlite(
+        tmp_path,
+        records,
+        letters=ccd.letters,
+        letter_table_sha1=ccd.letter_table_sha1,
+        **kwargs,
     )
 
 
-def write_cache_npz(path: Path, entries: dict[str, TemplateCacheEntry]) -> Path:
-    npz = {
-        template_id: np.array(entry.to_dict(), dtype=object)
-        for template_id, entry in entries.items()
+#: Query of the training template fixture and its templates: each template is the
+#: query with a few substitutions, so none is a subsequence of the query
+TRAINING_QUERY = "MKTAYIAKQRGSLEVFHNWPDCAKTIRGLV"
+_TRAINING_TEMPLATES = {
+    # pdb_id: (substituted positions, release date, structure array written)
+    "1abc": ((3, 10, 20), "2000-01-01", True),
+    "2def": ((5, 15, 25), "2001-01-01", True),
+    "3ghi": ((7, 17, 27), "2025-01-01", True),
+    "4jkl": ((2, 12, 22), "2002-01-01", False),
+    "5mno": ((1, 11, 29), "2003-01-01", True),
+}
+
+
+def _substituted(sequence: str, positions: Sequence[int]) -> str:
+    letters = list(sequence)
+    for i in positions:
+        letters[i] = "W" if letters[i] != "W" else "Y"
+    return "".join(letters)
+
+
+@dataclass
+class TrainingTemplateFixture:
+    """Template inputs of one training entry (``1qry``, a homodimer of
+    ``TRAINING_QUERY``) and the paths of a dataset config using them."""
+
+    root: Path
+    records: dict
+    alignment_directory: Path
+    metadata_path: Path
+    structure_array_directory: Path
+    mmcif_directory: Path
+    ccd_path: Path
+    dataset_cache_file: Path
+
+    def dataset_paths(self, mode: str = "arrays", **overrides) -> dict:
+        paths = {
+            "alignments_directory": None,
+            "alignment_array_directory": self.root,
+            "dataset_cache_file": self.dataset_cache_file,
+            "target_structures_directory": self.root,
+            "target_structure_file_format": "npz",
+            "reference_molecule_directory": self.root,
+            "template_alignment_directory": self.alignment_directory,
+            "template_metadata_path": self.metadata_path,
+        }
+        if mode == "arrays":
+            paths["template_structure_array_directory"] = self.structure_array_directory
+            paths["template_file_format"] = "npz"
+        else:
+            paths["template_structures_directory"] = self.mmcif_directory
+            paths["template_file_format"] = "cif"
+            paths["ccd_file"] = self.ccd_path
+        paths.update(overrides)
+        return paths
+
+
+def write_training_template_fixture(
+    root: Path, ccd_path: Path, *, release_date: date | None = date(2020, 6, 1)
+) -> TrainingTemplateFixture:
+    """Writes the template inputs and a JSON dataset cache of entry ``1qry``.
+
+    Chains A and B of 1qry are copies of one entity with alignment representative
+    ``1qry_A``; its alignment lists ``1abc``, ``2def``, ``3ghi`` (released 2025),
+    ``4jkl`` (no structure array) and ``5mno``, in that order.
+    """
+    from openfold3.core.data.io.dataset_cache import write_datacache_to_json
+    from openfold3.core.data.io.structure.ccd_sqlite import SQLiteCCD
+    from openfold3.core.data.primitives.caches.format import (
+        ClusteredDatasetCache,
+        ClusteredDatasetChainData,
+        ClusteredDatasetStructureData,
+    )
+
+    root = Path(root)
+    ccd = SQLiteCCD(ccd_path)
+    try:
+        entries = {
+            pdb_id: [
+                SyntheticChain(
+                    "A",
+                    "A",
+                    [
+                        PROTEIN_RESTYPE_1TO3[c]
+                        for c in _substituted(TRAINING_QUERY, pos)
+                    ],
+                )
+            ]
+            for pdb_id, (pos, _, _) in _TRAINING_TEMPLATES.items()
+        }
+        dates = {pdb_id: d for pdb_id, (_, d, _) in _TRAINING_TEMPLATES.items()}
+        records, cif_dir, array_dir = write_template_structures(
+            root / "templates", ccd, entries, release_dates=dates
+        )
+        import dataclasses as _dataclasses
+
+        for pdb_id, (_, _, has_array) in _TRAINING_TEMPLATES.items():
+            if not has_array:
+                (array_dir / pdb_id / f"{pdb_id}_A.npz").unlink()
+                records[(pdb_id, "A")] = _dataclasses.replace(
+                    records[(pdb_id, "A")], has_array=False
+                )
+        ordered = [records[(pdb_id, "A")] for pdb_id in _TRAINING_TEMPLATES]
+        alignment_directory = root / "alignments"
+        write_template_alignment(
+            alignment_directory / "1qry_A" / "hmm_output.a3m", TRAINING_QUERY, ordered
+        )
+        metadata_path = template_metadata_for(root, ordered, ccd)
+    finally:
+        ccd.close()
+
+    chains = {
+        chain_id: ClusteredDatasetChainData(
+            label_asym_id=chain_id,
+            auth_asym_id=chain_id,
+            entity_id=1,
+            molecule_type="PROTEIN",
+            reference_mol_id=None,
+            alignment_representative_id="1qry_A",
+            cluster_id="prot-0",
+            cluster_size=1,
+        )
+        for chain_id in ("A", "B")
     }
-    np.savez(path, **npz)
-    return path
+    cache = ClusteredDatasetCache(
+        name="templates",
+        structure_data={
+            "1qry": ClusteredDatasetStructureData(
+                release_date=release_date, resolution=2.0, chains=chains, interfaces={}
+            )
+        },
+        reference_molecule_data={},
+    )
+    dataset_cache_file = root / "dataset_cache.json"
+    write_datacache_to_json(cache, dataset_cache_file)
+    return TrainingTemplateFixture(
+        root=root,
+        records=records,
+        alignment_directory=alignment_directory,
+        metadata_path=metadata_path,
+        structure_array_directory=array_dir,
+        mmcif_directory=cif_dir,
+        ccd_path=ccd_path,
+        dataset_cache_file=dataset_cache_file,
+    )
 
 
-def template_structure_array_path(
-    array_dir: Path, template_id: str = TEMPLATE_ID
-) -> Path:
-    pdb_id = template_id.split("_")[0]
-    return array_dir / pdb_id / f"{template_id}.npz"
+def make_training_dataset(
+    fixture: TrainingTemplateFixture,
+    dataset_class: str = "WeightedPDBDataset",
+    *,
+    mode: str = "arrays",
+    template: Mapping | None = None,
+    **path_overrides,
+):
+    """A training dataset of the fixture entry, built from a validated config."""
+    from openfold3.core.data.framework.single_datasets.abstract_single import (
+        DATASET_REGISTRY,
+    )
+    from openfold3.projects.of3_all_atom.config.dataset_configs import (
+        DATASET_CONFIG_REGISTRY,
+    )
+
+    config = DATASET_CONFIG_REGISTRY.get(dataset_class).model_validate(
+        {
+            "name": "templates",
+            "dataset_paths": fixture.dataset_paths(mode, **path_overrides),
+            **({"template": dict(template)} if template is not None else {}),
+        }
+    )
+    return DATASET_REGISTRY[dataset_class](config)

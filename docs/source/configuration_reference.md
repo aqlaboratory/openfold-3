@@ -177,7 +177,7 @@ Configures MSA, template, and pocket sampling feature generation.
 
 **All Options**:
 
-- `ccd_file_path` *(FilePath | None)*: Path to Chemical Component Dictionary file, uses CCD from Biotite if null (default: `null`)
+- `ccd_file_path` *(FilePath | None)*: Path to a CCD SQLite, built from a `components.cif` with [`build_ccd_sqlite.py`](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/build_ccd_sqlite.py), used by template processing (default: `null`, which uses Biotite's bundled CCD). A `components.cif` path is an error naming the build command. This does not replace Biotite's preprocessed BinaryCIF source for query molecule construction.
 - `msa` *(InferenceMSASettings)*: MSA processing settings (see below)
 - `template` *(InferenceTemplateSettings)*: Template processing settings (see below)
 - `pocket_sampling` *(PocketSamplingSettings)*: Pocket-guided ligand proposal sampling settings (see below)
@@ -212,17 +212,42 @@ dataset_config_kwargs:
     moltypes: [0, 1]  # protein and RNA
 ```
 
+(full-ref-template-settings)=
+
 #### 3.7.2. Template Settings (`template`)
 
-Controls template structure processing.
+Controls which template hits are selected for each chain and how many of them are featurized. The same section configures inference (`dataset_config_kwargs.template`) and each training dataset (`dataset_configs.<split>.<name>.config.template`). A partial section keeps every default it does not name, so `template: {filter: {min_hit_length: 8}}` changes only that one: each dataset declares its own `TemplateSettings` subclass, and pydantic builds a partial section from the declared field type's defaults.
 
-**Pydantic Model**: [`InferenceTemplateSettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py), a subclass of `TemplateSettings` with the inference defaults
+**Pydantic Model**: [`InferenceTemplateSettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_config_components.py), a subclass of `TemplateSettings` with the inference defaults. Each training dataset has one of its own: `WeightedPDBTemplateSettings`, `ProteinMonomerTemplateSettings`, `DisorderedPDBTemplateSettings` and `ValidationTemplateSettings`.
 
 **All Options**:
 
-- `n_templates` *(int)*: Number of templates to use (default: `4`)
-- `take_top_k` *(bool)*: Use top K templates by quality (default: `true`)
-- `min_n_tokens_per_chain` *(int)*: Minimum number of tokens a chain has to have for it to get template features (default: `5`)
+- `n_templates` *(int)*: Number of template slots per chain (default: `4`)
+- `take_top_k` *(bool)*: Use the first `n_templates` selected templates instead of a random draw (default: `false`; see the per-dataset defaults below)
+- `min_n_tokens_per_chain` *(int)*: Minimum number of tokens a chain has to have in the crop for it to get template features (default: `5`)
+- `max_hits` *(int)*: Number of templates selected per chain, from which the random draw is made. Only used with `take_top_k: false` (default: `20`)
+- `max_release_date` *(date | None)*: Latest release date of a template, inclusive; `null` sets no fixed date (default: per dataset, see below)
+- `min_release_date_diff_days` *(int | None)*: Minimum number of days between the release of a template and the release of the query structure. It needs a query release date, so it applies only to PDB training datasets (default: per dataset, see below)
+- `filter` *(TemplateFilterConfig)*: Which hit rows of a template alignment are usable templates. Rows tagged with a molecule type other than `mol:protein` are always rejected (rows without the tag are kept), and a hit whose query-aligned template sequence repeats one already selected is always skipped:
+  - `max_subsequence_ratio` *(float | None)*: Reject a hit whose residues are an exact substring of the query and cover more than this fraction of it; `null` turns the check off (default: `0.95`)
+  - `min_hit_length` *(int | None)*: Reject a hit with fewer residues; `null` turns the check off (default: `10`)
+  - `min_resolved_fraction` *(float)*: Keep a hit only if at least one of its aligned template residues is resolved in its structure, and the resolved ones are at least this fraction of the aligned residues. `0` keeps every hit with one resolved aligned residue (default: `0.1`)
+  - `min_align_ratio` *(float | None)*: Reject a hit whose aligned residues are at most this fraction of the query length; `null` turns the check off (default: `0.1`)
+- `cache` *(TemplateCacheSettings)*: Per-worker cache:
+  - `template_chain_cache_max_bytes` *(int)*: Byte bound of the per-worker cache of parsed template chains, used at inference only (it has no effect in training); `0` turns it off. The cache only memoizes, so the selected templates do not depend on it (default: `536870912` at inference)
+
+The release date cutoff of a query is the earlier of `max_release_date` and the query's release date minus `min_release_date_diff_days`; either part can be unset. Defaults per dataset:
+
+| Dataset                                      | `take_top_k` | Release date cutoff                                                   |
+| -------------------------------------------- | ------------ | --------------------------------------------------------------------- |
+| `WeightedPDBDataset`                         | `false`      | 60 days before the query structure (`min_release_date_diff_days: 60`) |
+| `DisorderedPDBDataset`                       | `false`      | 60 days before the query structure (`min_release_date_diff_days: 60`) |
+| `ValidationPDBDataset`                       | `true`       | `max_release_date: 2021-09-30`                                        |
+| `ProteinMonomerDataset`                      | `false`      | `max_release_date: 2018-04-30`                                        |
+| `RNAMonomerDataset`                          | –            | no templates                                                          |
+| Inference (`dataset_config_kwargs.template`) | `true`       | none; set `max_release_date` (e.g. `2021-09-30`) for benchmarking     |
+
+At inference `min_release_date_diff_days` must stay unset, and `template.cache.template_chain_cache_max_bytes` defaults to `536870912` (512 MiB per dataloader worker).
 
 **Example**:
 
@@ -231,6 +256,9 @@ dataset_config_kwargs:
   template:
     n_templates: 4
     take_top_k: true
+    max_release_date: 2021-09-30
+    filter:
+      min_resolved_fraction: 0.1
 ```
 
 (full-ref-pocket-sampling-settings)=
@@ -328,55 +356,96 @@ ______________________________________________________________________
 
 ### 3.10. Template Preprocessor Settings (`template_preprocessor_settings`)
 
-Configures template structure preprocessing and filtering.
+Configures how the template inputs of an inference run are prepared before prediction: where template structures are found or downloaded, and the processes that prepare them. Which templates are selected is set in the {ref}`template settings <full-ref-template-settings>`, not here.
 
-**Pydantic Model**: [`TemplatePreprocessorSettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/core/data/pipelines/preprocessing/template.py#L1459)
+**Pydantic Model**: [`TemplatePreprocessorSettings`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/core/data/pipelines/preprocessing/template.py) (class `TemplatePreprocessorSettings`)
 
 **All Options**:
 
-- `mode` *(Literal["train", "predict"])*: Processing mode (default: `predict`)
-- `moltypes` *(list[MoleculeType])*: Molecule types to process (default: `[0]` for protein)
-- `max_sequences_parse` *(int)*: Max sequences to parse (default: `200`)
-- `max_seq_id` *(float | None)*: Maximum sequence identity threshold (default: `null`)
-- `min_align` *(float | None)*: Minimum alignment coverage (default: `null`)
-- `min_len` *(int | None)*: Minimum aligned residues (default: `null`)
-- `max_release_date` *(datetime | None)*: Maximum template release date (default: `null`)
-- `min_release_date_diff` *(int | None)*: Train mode only. Minimum days between a structure's release and its templates' release; inference queries have no release date, so use `max_release_date` there (default: `null`)
-- `max_templates` *(int)*: Maximum templates per chain (default: `20`)
-- `cif_direct_min_score` *(float)*: CIF-direct mode only. Minimum sequence identity × query coverage for a template chain to be used (default: `0.1`)
-- `min_f_resolved` *(float)*: Minimum fraction of resolved residues for a template to be valid; only used when template structure arrays and precache entries are computed separately from the template cache (default: `0.1`)
-- `fetch_missing_structures` *(bool)*: Fetch missing structures from PDB (default: `true`)
-- `create_precache` *(bool)*: Cache template structure data (default: `false`)
-- `preparse_structures` *(bool)*: Preparse structures into .npz files (default: `false`)
-- `create_logs` *(bool)*: Create preprocessing logs (default: `false`)
-- `n_processes` *(int)*: Number of preprocessing processes (default: `1`)
+- `moltypes` *(list[MoleculeType])*: Molecule types to prepare templates for (default: `[0]` for protein)
+- `cif_direct_min_score` *(float)*: For `template_cif_paths` without `template_cif_chain_ids` only. Minimum sequence identity × query coverage for a template chain to be used (default: `0.1`)
+- `fetch_missing_structures` *(bool)*: Download template structures that are not available locally from RCSB; requires internet access (default: `true`)
+- `preparse_structures` *(bool)*: Keep each downloaded structure file and also write its used chains as structure arrays under the output directory (default: `true`)
+- `n_processes` *(int)*: Number of preparation processes (default: `1`)
 - `worker_pool` *(str)*: Run the `n_processes` workers as separate processes (`process`) or as threads in the calling process (`thread`); threads start faster and are easier to debug, processes run in parallel (default: `process`)
 - `chunksize` *(int)*: Tasks per worker in multiprocessing (default: `1`)
-- `preprocess_timeout` *(int)*: Maximum preprocessing time in seconds (default: `60`)
-- `structure_directory` *(Path | None)*: Directory for template structures. During inference, the implicit default is `<output_directory>/template_structures`. If unset and every templated chain reuses a saved template cache entry, OpenFold reads structures from the `template_structures` directory next to the `template_cache` directory containing those entries.
-- `structure_file_format` *(str)*: File format of structures - `cif` or `pdb` (default: `cif`)
-- `output_directory` *(Path | None)*: Output directory for templates. During inference, the implicit default is `<output_dir>/openfold3_intermediates/template_data/<run-id>`.
+- `preprocess_timeout` *(int)*: Maximum time in seconds for preparing the templates of one template alignment; a preparation that runs out of time keeps the templates found so far (default: `300`)
+- `max_prepare_resolves` *(int)*: Maximum number of template structures parsed from structure files or downloaded per template alignment. It is not a limit on alignment rows (default: `200`)
+- `metadata_path` *(FilePath | None)*: Template metadata index built by [`build_template_metadata.py`](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/build_template_metadata.py). Hits it covers need no structure parsing or download; set `structure_array_directory` (or `structure_directory`) with it (default: `null`)
+- `structure_directory` *(Path | None)*: Directory of your own template structures (`<pdb_id>.cif`), read only. During inference, the implicit default is `<output_directory>/template_structures`.
+- `structure_file_format` *(str)*: File format of the template structures; only `cif` is supported (default: `cif`). The removed value `npz` is an error: set `cif` with `preparse_structures: true` to write structure arrays, and `structure_array_directory` to read preparsed structure arrays.
+- `output_directory` *(Path | None)*: Output directory for the template files of a run. Downloads (`template_structures/`) and structure arrays (`template_structure_arrays/`) are shared by the runs that use it; the converted alignments (`template_alignments/`) and the run's metadata index (`template_metadata.sqlite`) are written directly into it and replaced by each run, so runs that share an explicitly set directory must not run at the same time. During inference, the implicit default is `<output_dir>/openfold3_intermediates/template_data/<run-id>`, which the run owns and removes with `cleanup_msa_dir` unless `save_template_data` is set; an explicitly set directory is kept.
 - `save_template_data` *(bool)*: Keep the implicit inference template directory after the run (default: `false`). Takes precedence over `msa_computation_settings.cleanup_msa_dir`.
-- `precache_directory` *(Path | None)*: Directory for template precache (default: `null`)
-- `structure_array_directory` *(Path | None)*: Directory for preparsed structures (default: `null`)
-- `cache_directory` *(Path | None)*: Directory for template cache. During inference, the implicit default is `<output_directory>/template_cache`.
-- `log_directory` *(Path | None)*: Directory for logs (default: `null`)
-- `ccd_file_path` *(Path | None)*: Path to Chemical Component Dictionary file (default: `null`)
-- `template_alignment_directory` *(Path | None)*: Train mode only. Directory with one `<rep_id>/colabfold_template.m8` per alignment representative, the layout `align-msa-server` writes; template IDs must use label chain IDs (default: `null`)
-- `alignment_representatives_fasta` *(Path | None)*: Train mode only. FASTA mapping alignment representative IDs (headers) to their sequences, one line each (default: `null`)
+- `structure_array_directory` *(Path | None)*: Template structure arrays, read only: the arrays built together with `metadata_path` (default: `null`). For `preprocess_template_structures_of3.py`, the directory the arrays are written to.
+- `ccd_file_path` *(Path | None)*: CCD SQLite (default: `null`, Biotite's bundled CCD). Prefer `dataset_config_kwargs.ccd_file_path`, which is copied here.
 
 **Example**:
 
 ```yaml
 template_preprocessor_settings:
-  mode: predict
-  max_templates: 20
+  metadata_path: /data/template_metadata/template_metadata.v1.2026-10-15.sqlite
+  structure_array_directory: /data/template_structure_arrays/2026-10-15
   fetch_missing_structures: true
+  n_processes: 4
 ```
 
 Explicit template paths override these inference defaults.
 
-When running [`preprocess_template_alignments_new_of3.py`](https://github.com/aqlaboratory/openfold-3/blob/main/scripts/data_preprocessing/preprocess_template_alignments_new_of3.py), `mode` follows `--input_set_type`, and `--output_directory` replaces `output_directory`, `cache_directory` and `log_directory`. `precache_directory` and `structure_array_directory` are used when given. The settings used are saved as `template_preprocessor_settings.json` in the output directory.
+(full-ref-removed-template-options)=
+
+#### 3.10.1. Removed Options
+
+Templates are selected from the raw template alignments when the inputs are prepared and when samples are loaded, so the options of the removed template cache pipeline are gone. A removed option in `template_preprocessor_settings` is an error, whatever its value (`null` and the values of older reference configs included). The error lists every removed key it found and where its setting lives now; delete the keys to load the config.
+
+| Removed option                                                                                                                                                                               | Where the setting is now                                                                                                                                                       |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `max_seq_id`                                                                                                                                                                                 | removed; `template.filter.max_subsequence_ratio` (there is no identity cap)                                                                                                    |
+| `min_align`                                                                                                                                                                                  | removed; `template.filter.min_align_ratio`                                                                                                                                     |
+| `min_len`                                                                                                                                                                                    | removed; `template.filter.min_hit_length`                                                                                                                                      |
+| `min_f_resolved`                                                                                                                                                                             | removed; `template.filter.min_resolved_fraction` (default `0.1`; it measures the aligned template residues, where the removed option measured whole-chain backbone resolution) |
+| `max_templates`                                                                                                                                                                              | removed; `template.max_hits` (default `20`)                                                                                                                                    |
+| `min_release_date_diff`                                                                                                                                                                      | removed; `template.min_release_date_diff_days` (training datasets only)                                                                                                        |
+| `max_release_date`                                                                                                                                                                           | removed; `template.max_release_date`, at inference `dataset_config_kwargs.template.max_release_date` (default: no cutoff)                                                      |
+| `mode`, `max_sequences_parse`, `create_precache`, `precache_directory`, `cache_directory`, `template_alignment_directory`, `alignment_representatives_fasta`, `create_logs`, `log_directory` | removed, no replacement                                                                                                                                                        |
+
+The template alignment preprocessing scripts (`preprocess_template_alignments_new_of3.py` and the precache script) were removed with them.
+
+______________________________________________________________________
+
+(full-ref-training-dataset-paths)=
+
+### 3.11. Training Dataset Paths (`dataset_paths`)
+
+Training configs give the files of each dataset under `dataset_paths.<name>`, one entry per dataset in `dataset_configs`.
+
+**Pydantic Model**: [`TrainingDatasetPaths`](https://github.com/aqlaboratory/openfold-3/blob/main/openfold3/projects/of3_all_atom/config/dataset_configs.py) (class `TrainingDatasetPaths`)
+
+**Template Options** (the other fields point to the dataset cache, alignments, structures and reference molecules; see {doc}`training <training>`):
+
+- `template_alignment_db_path` *(FilePath | None)*: PDB alignment store, a SQLite file with the template alignments of all alignment representatives, built by `convert_template_alignments.py`. For PDB datasets (default: `null`)
+- `template_alignment_directory` *(DirectoryPath | None)*: Directory of raw template alignments, one `<alignment_representative_id>/<file name>` per representative, where the file name is the first of `hmm_output.sto.zst`, `hmm_output.sto`, `hmm_output.a3m.zst` and `hmm_output.a3m` that exists. For monomer datasets; set this or `template_alignment_db_path`, not both (default: `null`)
+- `template_metadata_path` *(FilePath | None)*: Template metadata index built by `build_template_metadata.py` (default: `null`)
+- `template_structure_array_directory` *(DirectoryPath | None)*: The template structure arrays built together with the metadata index, with `template_file_format: npz` (default: `null`)
+- `template_structures_directory` *(DirectoryPath | None)*: The mmCIF mirror the metadata index was built from, with `template_file_format: cif` (default: `null`)
+- `template_file_format` *(str | None)*: `npz` for structure arrays, `cif` for mmCIF files (default: `null`)
+- `ccd_file` *(Path | None)*: CCD SQLite (`build_ccd_sqlite.py`) used with `template_structures_directory`, where it is required: `null` is an error with mmCIF templates (default: `null`)
+- `template_cache_directory`: removed (an error if present, `null` included). Set the fields above instead.
+
+A dataset uses templates if an alignment source, `template_metadata_path` and one of the two structure directories are all set. With none of them set, it trains without templates and a warning says so; a partial set is an error. All datasets of a run that use templates must read their structures the same way: either all from structure arrays, where a hit whose chain has no array is skipped and the next hit takes its place, or all from mmCIF files. The metadata index and the alignment store are checked when the dataset is built: a file of another version, or an index built with another one-letter table than the CCD SQLite, is an error asking for a rebuild.
+
+**Example**:
+
+```yaml
+dataset_paths:
+  weighted-pdb:
+    # ... dataset cache, alignments and structures
+    template_alignment_db_path: /data/template_alignments/pdb_full.v1.2026-10-15.sqlite
+    template_metadata_path: /data/template_metadata/template_metadata.v1.2026-10-15.sqlite
+    template_structure_array_directory: /data/template_structure_arrays/2026-10-15
+    template_structures_directory: null
+    template_file_format: npz
+    ccd_file: null
+```
 
 ______________________________________________________________________
 

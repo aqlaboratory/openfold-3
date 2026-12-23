@@ -541,7 +541,7 @@ class InferenceExperimentConfig(ExperimentConfig):
         default_factory=MsaComputationSettings
     )
     template_preprocessor_settings: TemplatePreprocessorSettings = Field(
-        default_factory=lambda: TemplatePreprocessorSettings(mode="predict")
+        default_factory=TemplatePreprocessorSettings
     )
 
     @model_validator(mode="before")

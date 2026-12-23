@@ -539,6 +539,12 @@ def _maybe_assert_accuracy(
         )
 
 
+def _assert_template_structures_found(template_output_dir: Path) -> None:
+    """The template hits of the MSA server got their structures at prepare_data."""
+    structures = list(template_output_dir.rglob("*.cif"))
+    assert structures, f"No template structures under {template_output_dir}"
+
+
 @skip_unless_accelerator_available()
 @pytest.mark.parametrize("case", CASE_PARAMS)
 @pytest.mark.parametrize("mode", MODE_PARAMS)
@@ -599,6 +605,11 @@ def test_inference_writes_outputs(case, mode, tmp_path):
                     f"Expected output file not found: {seed_dir / name}"
                 )
         _maybe_assert_accuracy(case, query_name, mode, output_dir=tmp_path)
+
+    # The bounds of the template modes are also met without templates, so a scored
+    # case (proteins with many template hits) must show that its hits were resolved
+    if mode.use_msa_server and mode.use_templates and case.expectations:
+        _assert_template_structures_found(tmp_path / "template_data")
 
 
 if __name__ == "__main__":
