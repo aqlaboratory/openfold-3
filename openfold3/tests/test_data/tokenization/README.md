@@ -25,7 +25,7 @@ followed by sanitizing using:
 - `unresolved.add_unresolved_atoms` # update to show it comes from unresolved module
 - `cleanup.remove_std_residue_terminal_atoms`
 
----
+______________________________________________________________________
 
 ## Output Files
 
@@ -33,7 +33,7 @@ Generated from the parsed, sanitized `atom_arrays` using:
 
 - `openfold3.core.data.primitives.structure.tokenization.tokenize_atom_array`
 
----
+______________________________________________________________________
 
 ## Commit
 
