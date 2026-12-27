@@ -332,6 +332,42 @@ def get_with_unknown_3_to_idx(key: str) -> int:
     return RESTYPE_INDEX_3.get(key, RESTYPE_INDEX_3["UNK"])
 
 
+def get_restype_idx_with_molecule_type_unknown(
+    res_names: np.ndarray, molecule_type_ids: np.ndarray
+) -> np.ndarray:
+    """Look up restype indices, mapping non-standard residues per molecule type.
+
+    Standard residue names map to their own index. Anything else (e.g. a modified
+    residue such as PSU or 5CM) maps to the unknown residue of its molecule type,
+    following AF3 SI Table 5: "N" for RNA, "DN" for DNA and "UNK" for protein and
+    ligand tokens.
+
+    Args:
+        res_names (np.ndarray):
+            3-letter residue names, one per token.
+        molecule_type_ids (np.ndarray):
+            MoleculeType values, one per token.
+
+    Returns:
+        np.ndarray:
+            Integer restype index per token.
+    """
+    res_names = np.asarray(res_names)
+    molecule_type_ids = np.asarray(molecule_type_ids)
+    restype_idx = np.array(
+        [RESTYPE_INDEX_3.get(name, -1) for name in res_names], dtype=np.int64
+    )
+
+    for molecule_type, unknown_res in MOLECULE_TYPE_TO_UNKNOWN_RESIDUES_3.items():
+        is_unknown = (restype_idx == -1) & (molecule_type_ids == molecule_type)
+        restype_idx[is_unknown] = RESTYPE_INDEX_3[unknown_res]
+
+    # Tokens without a recognized molecule type keep the old protein default
+    restype_idx[restype_idx == -1] = RESTYPE_INDEX_3["UNK"]
+
+    return restype_idx
+
+
 # TODO: make a reusable primitive type for this function
 def map_str_array_to_idx_array(
     msa_array: np.ndarray[str], molecule_type: MoleculeType

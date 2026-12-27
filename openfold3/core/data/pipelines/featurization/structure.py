@@ -35,7 +35,7 @@ from openfold3.core.data.primitives.quality_control.logging_utils import (
 from openfold3.core.data.resources.residues import (
     STANDARD_RESIDUES_WITH_GAP_3,
     MoleculeType,
-    get_with_unknown_3_to_idx,
+    get_restype_idx_with_molecule_type_unknown,
 )
 
 logger = logging.getLogger(__name__)
@@ -83,27 +83,32 @@ def featurize_structure_of3(
         atom_array.token_id[token_starts], dtype=torch.int32
     )
 
+    token_molecule_types = atom_array.molecule_type_id[token_starts]
+
     restype_index = torch.tensor(
-        get_with_unknown_3_to_idx(atom_array.res_name[token_starts]), dtype=torch.int64
+        get_restype_idx_with_molecule_type_unknown(
+            atom_array.res_name[token_starts], token_molecule_types
+        ),
+        dtype=torch.int64,
     )
     features["restype"] = encode_one_hot(
         restype_index, len(STANDARD_RESIDUES_WITH_GAP_3)
     ).to(torch.int32)
 
     features["is_protein"] = torch.tensor(
-        atom_array.molecule_type_id[token_starts] == MoleculeType.PROTEIN,
+        token_molecule_types == MoleculeType.PROTEIN,
         dtype=torch.int32,
     )
     features["is_rna"] = torch.tensor(
-        atom_array.molecule_type_id[token_starts] == MoleculeType.RNA,
+        token_molecule_types == MoleculeType.RNA,
         dtype=torch.int32,
     )
     features["is_dna"] = torch.tensor(
-        atom_array.molecule_type_id[token_starts] == MoleculeType.DNA,
+        token_molecule_types == MoleculeType.DNA,
         dtype=torch.int32,
     )
     features["is_ligand"] = torch.tensor(
-        atom_array.molecule_type_id[token_starts] == MoleculeType.LIGAND,
+        token_molecule_types == MoleculeType.LIGAND,
         dtype=torch.int32,
     )
 
