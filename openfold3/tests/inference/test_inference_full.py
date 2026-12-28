@@ -601,5 +601,76 @@ def test_inference_writes_outputs(case, mode, tmp_path):
         _maybe_assert_accuracy(case, query_name, mode, output_dir=tmp_path)
 
 
+@requires_examples
+@skip_unless_accelerator_available()
+def test_align_msa_server_matches_online_inference(tmp_path):
+    """Precomputing MSAs and templates via align-msa-server matches online inference."""
+    from click.testing import CliRunner
+
+    from openfold3 import run_openfold
+
+    query_json = EXAMPLES_DIR / "query_ubiquitin.json"
+    align_dir = tmp_path / "aligned"
+    result = CliRunner().invoke(
+        run_openfold.cli,
+        [
+            "align-msa-server",
+            "--query-json",
+            str(query_json),
+            "--output-dir",
+            str(align_dir),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+
+    precomputed_query_json = align_dir / "query_msa.json"
+    assert precomputed_query_json.exists()
+
+    precomputed_query_set = InferenceQuerySet.from_json(precomputed_query_json)
+    for query in precomputed_query_set.queries.values():
+        for chain in query.chains:
+            assert chain.template_alignment_file_path is not None
+            assert chain.template_alignment_file_path.suffix == ".npz"
+            assert chain.template_alignment_file_path.exists()
+            assert chain.template_entry_chain_ids
+
+    offline_dir = tmp_path / "predict_offline"
+    online_dir = tmp_path / "predict_online"
+
+    run_inference(
+        precomputed_query_set,
+        offline_dir,
+        use_msa_server=False,
+        use_templates=True,
+        num_diffusion_samples=1,
+        template_output_dir=align_dir / "templates",
+    )
+
+    online_query_set = InferenceQuerySet.from_json(query_json)
+    run_inference(
+        online_query_set,
+        online_dir,
+        use_msa_server=True,
+        use_templates=True,
+        num_diffusion_samples=1,
+        template_output_dir=tmp_path / "online_templates",
+    )
+
+    for query_name, query in online_query_set.queries.items():
+        offline_cifs = predicted_structure_cifs(offline_dir, query_name)
+        online_cifs = predicted_structure_cifs(online_dir, query_name)
+        assert len(offline_cifs) == 1 and len(online_cifs) == 1
+        chain_ids = [cid for chain in query.chains for cid in chain.chain_ids]
+        metrics = best_ca_rmsd(
+            pred=Structure.from_cif(offline_cifs[0]),
+            ref=Structure.from_cif(online_cifs[0]),
+            ref_chains=chain_ids,
+        )
+        assert metrics.rmsd < 1.5, (
+            f"Precomputed align-msa-server prediction diverged from online run "
+            f"for {query_name}: CA-RMSD={metrics.rmsd:.3f} A"
+        )
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-vv"]))
