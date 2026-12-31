@@ -23,13 +23,23 @@ from ml_collections import ConfigDict
 from torch import nn
 
 import openfold3.core.config.default_linear_init_config as lin_init
+from openfold3.core.kernels.triton.cross_attention import (
+    is_triton_cross_attn_eligible,
+    triton_cross_attention_infer,
+    triton_cross_attention_train,
+)
 from openfold3.core.model.primitives import (
     AdaLN,
     Attention,
     LayerNorm,
     Linear,
 )
-from openfold3.core.utils.atom_attention_block_utils import convert_single_rep_to_blocks
+from openfold3.core.utils.atom_attention_block_utils import (
+    AtomBlockCache,
+    build_atom_block_cache,
+    convert_single_rep_to_blocks,
+    gather_key_blocks,
+)
 from openfold3.core.utils.tensor_utils import permute_final_dims
 
 
@@ -579,6 +589,9 @@ class CrossAttentionPairBias(nn.Module):
         a: torch.Tensor,
         z: torch.Tensor,
         mask: torch.Tensor,
+        atom_block_cache: AtomBlockCache | None = None,
+        mask_bias: torch.Tensor | None = None,
+        use_high_precision_attention: bool = False,
     ) -> tuple:
         """
         Args:
@@ -588,6 +601,12 @@ class CrossAttentionPairBias(nn.Module):
                 [*, N_blocks, N_query, N_key, C_z] Blocked pair embedding
             mask:
                 [*, N] Mask for token or atom-level embedding
+            atom_block_cache:
+                Optional precomputed AtomBlockCache
+            mask_bias:
+                Optional precomputed [*, N_blocks, 1, N_query, N_key] mask bias
+            use_high_precision_attention:
+                Whether attention accumulates in float32
 
         Returns:
             a_query:
@@ -600,12 +619,26 @@ class CrossAttentionPairBias(nn.Module):
                 shape [*, N_blocks, no_heads, N_query, N_key]
         """
         a_query, a_key, mask = convert_single_rep_to_blocks(
-            ql=a, n_query=self.n_query, n_key=self.n_key, atom_mask=mask
+            ql=a,
+            n_query=self.n_query,
+            n_key=self.n_key,
+            atom_mask=mask,
+            atom_block_cache=atom_block_cache,
+            compute_pair_mask=mask_bias is None,
         )
 
-        # [*, N_blocks, 1, N_query, N_key]
-        mask_bias = (self.inf * (mask - 1))[..., None, :, :]
-        biases = [mask_bias]
+        if mask_bias is None and mask is not None:
+            # Compute mask bias in float32 when attention runs in high precision,
+            # and clamp in float16 so fully-masked rows never overflow to -inf/NaN.
+            if use_high_precision_attention or a.dtype == torch.float32:
+                mask_bias = (self.inf * (mask.float() - 1))[..., None, :, :]
+            elif a.dtype == torch.float16:
+                safe_inf = min(float(self.inf), 60000.0)
+                mask_bias = (safe_inf * (mask - 1))[..., None, :, :]
+            else:
+                mask_bias = (self.inf * (mask - 1))[..., None, :, :]
+
+        biases = [mask_bias] if mask_bias is not None else []
 
         # [*, N_blocks, N_query, N_key, no_heads]
         z = self.linear_z(z)
@@ -617,6 +650,128 @@ class CrossAttentionPairBias(nn.Module):
 
         return a_query, a_key, biases
 
+    def _forward_triton(
+        self,
+        a: torch.Tensor,
+        z: torch.Tensor,
+        s: torch.Tensor,
+        mask: torch.Tensor,
+        n_query: int,
+        n_key: int,
+        use_high_precision_attention: bool,
+        atom_block_cache: AtomBlockCache | None,
+    ) -> torch.Tensor:
+        batch_dims = a.shape[:-2]
+        n_atom = a.shape[-2]
+        no_heads = self.mha.no_heads
+        c_hidden = self.mha.c_hidden
+
+        if atom_block_cache is None:
+            cache_mask = (
+                mask
+                if len(mask.shape[:-1]) == len(batch_dims)
+                else mask.expand(*batch_dims, -1)
+            )
+            atom_block_cache = build_atom_block_cache(
+                atom_mask=cache_mask, n_query=n_query, n_key=n_key
+            )
+
+        # Run AdaLN and Q/K/V projections on unblocked [*, N_atom, C] tensors so K/V
+        # projections operate on N_atom rows instead of ~4x larger key blocks.
+        a_q_u = self.layer_norm_a_q(a, s)
+        a_k_u = self.layer_norm_a_k(a, s)
+
+        q_u = self.mha.linear_q(a_q_u).view(*batch_dims, n_atom, no_heads, c_hidden)
+        k_u = self.mha.linear_k(a_k_u).view(*batch_dims, n_atom, no_heads, c_hidden)
+        v_u = self.mha.linear_v(a_k_u).view(*batch_dims, n_atom, no_heads, c_hidden)
+        z_bias = self.linear_z(z)
+
+        zero_a = a.new_zeros((1, self.c_q))
+        zero_s = s.new_zeros((1, self.c_s))
+        pad_ak = self.layer_norm_a_k(zero_a, zero_s)
+        k_pad = self.mha.linear_k(pad_ak).view(no_heads, c_hidden)
+        v_pad = self.mha.linear_v(pad_ak).view(no_heads, c_hidden)
+
+        if not torch.is_grad_enabled():
+            o_u = triton_cross_attention_infer(
+                q=q_u,
+                k=k_u,
+                v=v_u,
+                k_pad=k_pad,
+                v_pad=v_pad,
+                z_bias=z_bias,
+                atom_mask_q=atom_block_cache.atom_mask_q,
+                atom_mask_k=atom_block_cache.atom_mask_k,
+                key_block_idxs=atom_block_cache.key_block_idxs,
+                invalid_mask=atom_block_cache.invalid_mask,
+                batch_dims=batch_dims,
+                n_query=n_query,
+                n_key=n_key,
+                inf=self.inf,
+                use_high_precision=use_high_precision_attention,
+            ).reshape(*batch_dims, n_atom, no_heads * c_hidden)
+        else:
+            q_blk = torch.nn.functional.pad(
+                q_u,
+                (0, 0, 0, 0, 0, atom_block_cache.pad_len_right_q),
+                value=0.0,
+            ).reshape(
+                *batch_dims,
+                atom_block_cache.num_blocks,
+                n_query,
+                no_heads,
+                c_hidden,
+            )
+
+            kv_u = torch.stack([k_u, v_u], dim=-3).reshape(
+                *batch_dims, n_atom, 2 * no_heads * c_hidden
+            )
+            kv_blk = gather_key_blocks(
+                ql=kv_u,
+                key_block_idxs=atom_block_cache.key_block_idxs,
+                invalid_mask=atom_block_cache.invalid_mask,
+                zero_invalid=False,
+            )
+            if atom_block_cache.has_invalid_keys is None:
+                atom_block_cache.has_invalid_keys = bool(
+                    atom_block_cache.invalid_mask.any().item()
+                )
+            if atom_block_cache.has_invalid_keys:
+                kv_pad = torch.stack([k_pad, v_pad], dim=0).reshape(-1)
+                inv_exp = atom_block_cache.invalid_mask.expand(
+                    *batch_dims, atom_block_cache.num_blocks, n_key
+                ).unsqueeze(-1)
+                kv_blk = torch.where(inv_exp, kv_pad, kv_blk)
+
+            k_blk, v_blk = kv_blk.view(
+                *batch_dims,
+                atom_block_cache.num_blocks,
+                n_key,
+                2,
+                no_heads,
+                c_hidden,
+            ).unbind(dim=-3)
+
+            o_blk = triton_cross_attention_train(
+                q=q_blk,
+                k=k_blk,
+                v=v_blk,
+                z_bias=z_bias,
+                atom_mask_q=atom_block_cache.atom_mask_q,
+                atom_mask_k=atom_block_cache.atom_mask_k,
+                batch_dims=batch_dims,
+                inf=self.inf,
+                use_high_precision=use_high_precision_attention,
+            )
+            o_u = o_blk.reshape(*batch_dims, -1, no_heads * c_hidden)[..., :n_atom, :]
+
+        if self.mha.linear_g is not None:
+            o_u = o_u * self.mha.sigmoid(self.mha.linear_g(a_q_u))
+
+        a_out = self.mha.linear_o(o_u)
+        a_out = self.sigmoid(self.linear_ada_out(s)) * a_out
+        return cast(torch.Tensor, a_out)
+
     def forward(
         self,
         a: torch.Tensor,
@@ -624,6 +779,9 @@ class CrossAttentionPairBias(nn.Module):
         s: torch.Tensor,
         mask: torch.Tensor | None = None,
         use_high_precision_attention: bool = False,
+        mask_bias: torch.Tensor | None = None,
+        atom_block_cache: AtomBlockCache | None = None,
+        s_blocks: tuple[torch.Tensor, torch.Tensor] | None = None,
     ) -> torch.Tensor:
         """
         Args:
@@ -637,6 +795,12 @@ class CrossAttentionPairBias(nn.Module):
                 [*, N] Mask for token or atom-level embedding
             use_high_precision_attention:
                 Whether to run attention in high precision
+            mask_bias:
+                Optional precomputed [*, N_blocks, 1, N_query, N_key] mask bias
+            atom_block_cache:
+                Optional precomputed AtomBlockCache
+            s_blocks:
+                Optional pre-blocked (s_q, s_k) tuple
         Returns:
             [*, N, C_q] attention updated token or atom-level embedding
         """
@@ -649,11 +813,52 @@ class CrossAttentionPairBias(nn.Module):
                 a.shape[:-1],
             )
 
-        a_q, a_k, biases = self._prep_block_inputs(a=a, z=z, mask=mask)
+        n_query = self.n_query
+        n_key = self.n_key
+        has_external_mask_bias = mask_bias is not None
+        if (
+            n_query is not None
+            and n_key is not None
+            and is_triton_cross_attn_eligible(
+                a=a,
+                n_atom=n_atom,
+                n_query=n_query,
+                n_key=n_key,
+                c_hidden=self.mha.c_hidden,
+                has_external_mask_bias=has_external_mask_bias,
+            )
+        ):
+            return self._forward_triton(
+                a=a,
+                z=z,
+                s=s,
+                mask=mask,
+                n_query=n_query,
+                n_key=n_key,
+                use_high_precision_attention=use_high_precision_attention,
+                atom_block_cache=atom_block_cache,
+            )
 
-        s_q, s_k, _ = convert_single_rep_to_blocks(
-            ql=s, n_query=self.n_query, n_key=self.n_key, atom_mask=mask
+        a_q, a_k, biases = self._prep_block_inputs(
+            a=a,
+            z=z,
+            mask=mask,
+            atom_block_cache=atom_block_cache,
+            mask_bias=mask_bias,
+            use_high_precision_attention=use_high_precision_attention,
         )
+
+        if s_blocks is not None:
+            s_q, s_k = s_blocks
+        else:
+            s_q, s_k, _ = convert_single_rep_to_blocks(
+                ql=s,
+                n_query=self.n_query,
+                n_key=self.n_key,
+                atom_mask=mask,
+                atom_block_cache=atom_block_cache,
+                compute_pair_mask=False,
+            )
         a_q = self.layer_norm_a_q(a_q, s_q)
         a_k = self.layer_norm_a_k(a_k, s_k)
 
