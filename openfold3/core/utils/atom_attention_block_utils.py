@@ -13,8 +13,58 @@
 # limitations under the License.
 
 import math
+from dataclasses import dataclass
 
 import torch
+
+
+@dataclass
+class AtomBlockCache:
+    """Precomputed sequence-local block indices and 1D q/k atom masks."""
+
+    key_block_idxs: torch.Tensor
+    invalid_mask: torch.Tensor
+    atom_mask_q: torch.Tensor
+    atom_mask_k: torch.Tensor
+    num_blocks: int
+    pad_len_right_q: int
+    has_invalid_keys: bool | None = None
+
+
+def build_atom_block_cache(
+    atom_mask: torch.Tensor, n_query: int, n_key: int
+) -> AtomBlockCache:
+    """Precompute block indices and 1D q/k masks once per atom layout."""
+    batch_dims = atom_mask.shape[:-1]
+    n_atom = atom_mask.shape[-1]
+    num_blocks = math.ceil(n_atom / n_query)
+    pad_len_right_q = get_query_block_padding(n_atom=n_atom, n_query=n_query)
+
+    key_block_idxs, invalid_mask = get_block_indices(
+        atom_mask=atom_mask, n_query=n_query, n_key=n_key, device=atom_mask.device
+    )
+    key_block_idxs = key_block_idxs.long()
+
+    atom_mask_q = torch.nn.functional.pad(
+        atom_mask, (0, pad_len_right_q), value=0.0
+    ).reshape((*batch_dims, num_blocks, n_query))
+
+    flat_batch_size = int(math.prod(batch_dims))
+    atom_mask_flat = atom_mask.reshape(flat_batch_size, n_atom)
+    key_block_idxs_flat = key_block_idxs.reshape(flat_batch_size, num_blocks * n_key)
+    invalid_mask_flat = invalid_mask.reshape(flat_batch_size, num_blocks * n_key)
+    atom_mask_k_flat = torch.gather(atom_mask_flat, 1, key_block_idxs_flat)
+    atom_mask_k_flat.masked_fill_(invalid_mask_flat, 0)
+    atom_mask_k = atom_mask_k_flat.reshape((*batch_dims, num_blocks, n_key))
+
+    return AtomBlockCache(
+        key_block_idxs=key_block_idxs,
+        invalid_mask=invalid_mask,
+        atom_mask_q=atom_mask_q,
+        atom_mask_k=atom_mask_k,
+        num_blocks=num_blocks,
+        pad_len_right_q=pad_len_right_q,
+    )
 
 
 def get_query_block_padding(n_atom: int, n_query: int) -> int:
@@ -84,7 +134,7 @@ def get_block_indices(
     subset_centers = subset_centers.expand((*batch_dims, -1))
 
     # [*, 1]
-    n_atom = atom_mask.sum(dim=-1, keepdim=True)
+    n_atom = atom_mask.sum(dim=-1, dtype=torch.int64, keepdim=True)
     # [*, N_blocks]
     n_atom = n_atom.expand(*(-1,) * len(batch_dims), num_blocks)
 
@@ -183,11 +233,49 @@ def get_pair_atom_block_mask(
     return atom_pair_mask
 
 
+def gather_key_blocks(
+    ql: torch.Tensor,
+    key_block_idxs: torch.Tensor,
+    invalid_mask: torch.Tensor,
+    zero_invalid: bool = True,
+) -> torch.Tensor:
+    """Gather key blocks [*, N_blocks, N_key, C] using precomputed block indices."""
+    batch_dims = ql.shape[:-2]
+    n_atom, n_dim = ql.shape[-2:]
+    num_blocks, n_key = key_block_idxs.shape[-2:]
+    flat_batch_size = int(math.prod(batch_dims))
+
+    ql_flat = ql.reshape(flat_batch_size, n_atom, n_dim)
+
+    index_flat = key_block_idxs.expand(*batch_dims, num_blocks, n_key).reshape(
+        flat_batch_size, num_blocks * n_key
+    )
+    index_flat = index_flat.unsqueeze(-1).expand(-1, -1, n_dim)
+    if index_flat.dtype != torch.long:
+        index_flat = index_flat.long()
+
+    ql_key_flat = torch.gather(ql_flat, 1, index_flat)
+    if zero_invalid:
+        mask_flat = (
+            invalid_mask.expand(*batch_dims, num_blocks, n_key)
+            .reshape(flat_batch_size, num_blocks * n_key)
+            .unsqueeze(-1)
+            .expand(-1, -1, n_dim)
+        )
+        ql_key_flat.masked_fill_(mask_flat, 0)
+
+    return ql_key_flat.reshape((*batch_dims, num_blocks, n_key, n_dim))
+
+
 def convert_single_rep_to_blocks(
     ql: torch.Tensor,
     n_query: int,
     n_key: int,
     atom_mask: torch.Tensor,
+    key_block_idxs: torch.Tensor | None = None,
+    invalid_mask: torch.Tensor | None = None,
+    compute_pair_mask: bool = True,
+    atom_block_cache: AtomBlockCache | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
     """
     Convert single atom representation to q/k blocks for attention.
@@ -202,6 +290,14 @@ def convert_single_rep_to_blocks(
             Number of keys (block width)
         atom_mask:
             [*, N_atom] Mask for token or atom-level embedding
+        key_block_idxs:
+            Optional precomputed [*, N_blocks, N_key] key indices
+        invalid_mask:
+            Optional precomputed [*, N_blocks, N_key] invalid key mask
+        compute_pair_mask:
+            Whether to materialize the 2D [*, N_blocks, N_query, N_key] pair mask
+        atom_block_cache:
+            Optional precomputed AtomBlockCache
 
     Returns:
         ql_query:
@@ -209,58 +305,56 @@ def convert_single_rep_to_blocks(
         ql_key:
             [*, N_blocks, N_key, c_atom] Atom single representation
         atom_pair_mask:
-            [*, N_blocks, N_query, N_key] 2D mask for atom-level embedding
+            [*, N_blocks, N_query, N_key] 2D mask for atom-level embedding, or
+            None if compute_pair_mask is False
     """
     batch_dims = ql.shape[:-2]
     n_atom, n_dim = ql.shape[-2:]
 
-    num_blocks = math.ceil(n_atom / n_query)
-    pad_len_right_q = get_query_block_padding(n_atom=n_atom, n_query=n_query)
+    if atom_block_cache is not None:
+        num_blocks = atom_block_cache.num_blocks
+        pad_len_right_q = atom_block_cache.pad_len_right_q
+        key_block_idxs = atom_block_cache.key_block_idxs
+        invalid_mask = atom_block_cache.invalid_mask
+    else:
+        num_blocks = math.ceil(n_atom / n_query)
+        pad_len_right_q = get_query_block_padding(n_atom=n_atom, n_query=n_query)
 
     # Pad and convert ql to blocks of width n_query
     # [*, N_atom, c_atom] -> [*, N_blocks, N_query, c_atom]
     ql_query = torch.nn.functional.pad(ql, (0, 0, 0, pad_len_right_q), value=0.0)
     ql_query = ql_query.reshape((*batch_dims, num_blocks, n_query, n_dim))
 
-    # Expand sample dimension
-    atom_mask = atom_mask.expand(*batch_dims, -1)
+    if key_block_idxs is None or invalid_mask is None:
+        atom_mask_exp = atom_mask.expand(*batch_dims, -1)
+        key_block_idxs, invalid_mask = get_block_indices(
+            atom_mask=atom_mask_exp, n_query=n_query, n_key=n_key, device=ql.device
+        )
 
-    # Get key indices: [*, num_blocks, n_key]
-    key_block_idxs, invalid_mask = get_block_indices(
-        atom_mask=atom_mask, n_query=n_query, n_key=n_key, device=ql.device
-    )
-
-    # Reshape ql for batched gather: [flat_batch_size, n_atom, n_dim]
-    flat_batch_size = int(math.prod(batch_dims))
-    ql_flat = ql.reshape(flat_batch_size, n_atom, n_dim)
-
-    # Reshape indices for batched gather
-    # [flat_batch_size, num_blocks * n_key]
-    index_flat = key_block_idxs.reshape(flat_batch_size, num_blocks * n_key)
-    # [flat_batch_size, num_blocks * n_key, n_dim]
-    index_flat = index_flat.unsqueeze(-1).expand(-1, -1, n_dim)
-
-    # [flat_batch_size, num_blocks * n_key]
-    mask_flat = invalid_mask.reshape(flat_batch_size, num_blocks * n_key)
-    # [flat_batch_size, num_blocks * n_key, n_dim]
-    mask_flat = mask_flat.unsqueeze(-1).expand(-1, -1, n_dim)
-
-    # Gather on flattened tensors (dim 1)
-    ql_key_flat = torch.gather(ql_flat, 1, index_flat.long())
-    ql_key_flat.masked_fill_(mask_flat, 0)
-
-    # Reshape back to original batch dims
-    ql_key = ql_key_flat.reshape((*batch_dims, num_blocks, n_key, n_dim))
-
-    atom_pair_mask = get_pair_atom_block_mask(
-        atom_mask=atom_mask,
-        num_blocks=num_blocks,
-        n_query=n_query,
-        n_key=n_key,
-        pad_len_right_q=pad_len_right_q,
+    ql_key = gather_key_blocks(
+        ql=ql,
         key_block_idxs=key_block_idxs,
         invalid_mask=invalid_mask,
     )
+
+    atom_pair_mask: torch.Tensor | None = None
+    if compute_pair_mask:
+        if atom_block_cache is not None:
+            atom_pair_mask = (
+                atom_block_cache.atom_mask_q[..., None]
+                * atom_block_cache.atom_mask_k[..., None, :]
+            ).expand(*batch_dims, num_blocks, n_query, n_key)
+        else:
+            atom_mask_exp = atom_mask.expand(*batch_dims, -1)
+            atom_pair_mask = get_pair_atom_block_mask(
+                atom_mask=atom_mask_exp,
+                num_blocks=num_blocks,
+                n_query=n_query,
+                n_key=n_key,
+                pad_len_right_q=pad_len_right_q,
+                key_block_idxs=key_block_idxs,
+                invalid_mask=invalid_mask,
+            )
 
     return ql_query, ql_key, atom_pair_mask
 
@@ -270,6 +364,7 @@ def convert_pair_rep_to_blocks(
     zij_trunk: torch.Tensor,
     n_query: int,
     n_key: int,
+    atom_block_cache: AtomBlockCache | None = None,
 ) -> torch.Tensor:
     """Convert pair atom representation to blocks for attention.
 
@@ -282,6 +377,8 @@ def convert_pair_rep_to_blocks(
             Number of queries (block height)
         n_key:
             Number of keys (block width)
+        atom_block_cache:
+            Optional precomputed AtomBlockCache
 
     Returns:
         plm:
@@ -296,8 +393,18 @@ def convert_pair_rep_to_blocks(
     n_atom = atom_to_token_index.shape[-1]
     flat_batch_size = int(math.prod(batch_dims))
 
-    num_blocks = math.ceil(n_atom / n_query)
-    pad_len_right_q = get_query_block_padding(n_atom=n_atom, n_query=n_query)
+    if atom_block_cache is not None:
+        num_blocks = atom_block_cache.num_blocks
+        pad_len_right_q = atom_block_cache.pad_len_right_q
+        key_block_idxs = atom_block_cache.key_block_idxs.expand(
+            *batch_dims, num_blocks, n_key
+        )
+        invalid_mask = atom_block_cache.invalid_mask.expand(
+            *batch_dims, num_blocks, n_key
+        )
+    else:
+        num_blocks = math.ceil(n_atom / n_query)
+        pad_len_right_q = get_query_block_padding(n_atom=n_atom, n_query=n_query)
 
     # --- Q Indices ---
     # Pad and convert atom_to_token_index to blocks of width n_query
@@ -315,10 +422,11 @@ def convert_pair_rep_to_blocks(
     atom_mask = atom_mask.expand(*batch_dims, -1)
 
     # --- K Indices ---
-    # Get batched key indices: [*, num_blocks, n_key]
-    key_block_idxs, invalid_mask = get_block_indices(
-        atom_mask=atom_mask, n_query=n_query, n_key=n_key, device=zij_trunk.device
-    )
+    if atom_block_cache is None:
+        # Get batched key indices: [*, num_blocks, n_key]
+        key_block_idxs, invalid_mask = get_block_indices(
+            atom_mask=atom_mask, n_query=n_query, n_key=n_key, device=zij_trunk.device
+        )
 
     # Reshape for batched gather
     # [flat_batch_size, n_atom]
@@ -360,15 +468,21 @@ def convert_pair_rep_to_blocks(
     # Compute atom pair mask for masking out padding
     # The broadcast op above will set the token at index 0 for all padding,
     # we need to reset this
-    atom_pair_mask = get_pair_atom_block_mask(
-        atom_mask=atom_mask,
-        num_blocks=num_blocks,
-        n_query=n_query,
-        n_key=n_key,
-        pad_len_right_q=pad_len_right_q,
-        key_block_idxs=key_block_idxs,
-        invalid_mask=invalid_mask,
-    )
+    if atom_block_cache is not None:
+        atom_pair_mask = (
+            atom_block_cache.atom_mask_q[..., None]
+            * atom_block_cache.atom_mask_k[..., None, :]
+        ).expand(*batch_dims, num_blocks, n_query, n_key)
+    else:
+        atom_pair_mask = get_pair_atom_block_mask(
+            atom_mask=atom_mask,
+            num_blocks=num_blocks,
+            n_query=n_query,
+            n_key=n_key,
+            pad_len_right_q=pad_len_right_q,
+            key_block_idxs=key_block_idxs,
+            invalid_mask=invalid_mask,
+        )
 
     # Reshape plm back to original batch dimensions
     plm = plm.reshape((*batch_dims, num_blocks, n_query, n_key, plm.shape[-1]))

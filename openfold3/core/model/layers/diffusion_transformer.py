@@ -31,6 +31,11 @@ from openfold3.core.model.layers.attention_pair_bias import (
 )
 from openfold3.core.model.layers.transition import ConditionedTransitionBlock
 from openfold3.core.model.primitives import LayerNorm
+from openfold3.core.utils.atom_attention_block_utils import (
+    AtomBlockCache,
+    build_atom_block_cache,
+    convert_single_rep_to_blocks,
+)
 from openfold3.core.utils.checkpointing import checkpoint_blocks
 
 
@@ -129,6 +134,8 @@ class DiffusionTransformerBlock(nn.Module):
         _mask_trans: bool = True,
         mask_bias: torch.Tensor | None = None,
         pair_bias: torch.Tensor | None = None,
+        atom_block_cache: AtomBlockCache | None = None,
+        s_blocks: tuple[torch.Tensor, torch.Tensor] | None = None,
     ) -> torch.Tensor:
         """
         Args:
@@ -176,12 +183,16 @@ class DiffusionTransformerBlock(nn.Module):
                 pair_bias=pair_bias,
             )
         else:
+            assert isinstance(self.attention_pair_bias, CrossAttentionPairBias)
             a = a + self.attention_pair_bias(
                 a=a,
                 z=z,
                 s=s,
                 mask=mask,
                 use_high_precision_attention=use_high_precision_attention,
+                mask_bias=mask_bias,
+                atom_block_cache=atom_block_cache,
+                s_blocks=s_blocks,
             )
 
         trans_mask = mask if _mask_trans else None
@@ -256,6 +267,9 @@ class DiffusionTransformer(nn.Module):
         self.blocks_per_ckpt = blocks_per_ckpt
         self.use_reentrant = use_reentrant
         self.inf = inf
+        self.n_query = n_query
+        self.n_key = n_key
+        self.use_cross_attention = n_query is not None
 
         self.layer_norm_z = LayerNorm(c_z, create_offset=False)
 
@@ -332,6 +346,8 @@ class DiffusionTransformer(nn.Module):
         use_high_precision_attention: bool = False,
         _mask_trans: bool = True,
         pair_bias_cache: list[torch.Tensor] | None = None,
+        atom_block_cache: AtomBlockCache | None = None,
+        s_blocks: tuple[torch.Tensor, torch.Tensor] | None = None,
     ) -> torch.Tensor:
         """
         Args:
@@ -368,19 +384,51 @@ class DiffusionTransformer(nn.Module):
             z = self.layer_norm_z(z)
             # The mask bias is block-invariant, so build it once for the whole
             # stack. It is None when there is no mask, and then no bias is
-            # added.
-            mask_bias = build_mask_bias(
-                a=a,
-                mask=mask,
-                inf=self.inf,
-                tile_batch=(
-                    use_deepspeed_evo_attention
-                    or use_cueq_triangle_kernels
-                    or use_triton_triangle_kernels
-                ),
-            )
+            # added. Cross-attention handles its own sequence-local block mask.
+            if self.use_cross_attention:
+                mask_bias = None
+            else:
+                mask_bias = build_mask_bias(
+                    a=a,
+                    mask=mask,
+                    inf=self.inf,
+                    tile_batch=(
+                        use_deepspeed_evo_attention
+                        or use_cueq_triangle_kernels
+                        or use_triton_triangle_kernels
+                    ),
+                )
         else:
             mask_bias = None
+
+        if (
+            self.use_cross_attention
+            and self.n_query is not None
+            and self.n_key is not None
+        ):
+            if atom_block_cache is None and mask is not None:
+                cache_mask = (
+                    mask
+                    if len(mask.shape[:-1]) == len(a.shape[:-2])
+                    else mask.expand(*a.shape[:-2], -1)
+                )
+                atom_block_cache = build_atom_block_cache(
+                    atom_mask=cache_mask, n_query=self.n_query, n_key=self.n_key
+                )
+            if (
+                s_blocks is None
+                and mask is not None
+                and (not a.is_cuda or a.shape[-2] < self.n_query)
+            ):
+                s_q, s_k, _ = convert_single_rep_to_blocks(
+                    ql=s,
+                    n_query=self.n_query,
+                    n_key=self.n_key,
+                    atom_mask=mask,
+                    atom_block_cache=atom_block_cache,
+                    compute_pair_mask=False,
+                )
+                s_blocks = (s_q, s_k)
 
         blocks = [
             partial(
@@ -396,6 +444,8 @@ class DiffusionTransformer(nn.Module):
                 _mask_trans=_mask_trans,
                 mask_bias=mask_bias,
                 pair_bias=(pair_bias_cache[i] if pair_bias_cache is not None else None),
+                atom_block_cache=atom_block_cache,
+                s_blocks=s_blocks,
             )
             for i, b in enumerate(self.blocks)
         ]

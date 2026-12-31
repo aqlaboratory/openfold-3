@@ -25,6 +25,8 @@ import openfold3.core.config.default_linear_init_config as lin_init
 from openfold3.core.model.layers.diffusion_transformer import DiffusionTransformer
 from openfold3.core.model.primitives import LayerNorm, Linear
 from openfold3.core.utils.atom_attention_block_utils import (
+    AtomBlockCache,
+    build_atom_block_cache,
     convert_pair_rep_to_blocks,
     convert_single_rep_to_blocks,
 )
@@ -89,6 +91,7 @@ class RefAtomFeatureEmbedder(nn.Module):
         batch: TensorDict,
         n_query: int,
         n_key: int,
+        atom_block_cache: AtomBlockCache | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """
         Args:
@@ -140,12 +143,15 @@ class RefAtomFeatureEmbedder(nn.Module):
             n_query=n_query,
             n_key=n_key,
             atom_mask=batch["atom_mask"],
+            atom_block_cache=atom_block_cache,
         )
         v_l, v_m, _ = convert_single_rep_to_blocks(
             ql=batch["ref_space_uid"].unsqueeze(-1),
             n_query=n_query,
             n_key=n_key,
             atom_mask=batch["atom_mask"],
+            atom_block_cache=atom_block_cache,
+            compute_pair_mask=False,
         )
 
         # dlm: [*, N_blocks, N_query, N_key, 3]
@@ -205,6 +211,7 @@ class NoisyPositionEmbedder(nn.Module):
         zij_trunk: torch.Tensor,
         n_query: int,
         n_key: int,
+        atom_block_cache: AtomBlockCache | None = None,
     ) -> torch.Tensor:
         """Project the trunk pair representation into blocked atom-pair conditioning.
 
@@ -220,12 +227,18 @@ class NoisyPositionEmbedder(nn.Module):
                 Number of queries (block height)
             n_key:
                 Number of keys (block width)
+            atom_block_cache:
+                Optional precomputed AtomBlockCache
         Returns:
             [*, N_blocks, N_query, N_key, c_atom_pair] Blocked pair conditioning
         """
         zij_trunk = self.linear_z(self.layer_norm_z(zij_trunk))
         return convert_pair_rep_to_blocks(
-            batch=batch, zij_trunk=zij_trunk, n_query=n_query, n_key=n_key
+            batch=batch,
+            zij_trunk=zij_trunk,
+            n_query=n_query,
+            n_key=n_key,
+            atom_block_cache=atom_block_cache,
         )
 
     def forward(
@@ -432,6 +445,7 @@ class AtomAttentionEncoder(nn.Module):
         self,
         batch: TensorDict,
         zij_trunk: torch.Tensor,
+        atom_block_cache: AtomBlockCache | None = None,
     ) -> torch.Tensor:
         """Precompute this module's trunk pair contribution for a rollout.
 
@@ -443,6 +457,8 @@ class AtomAttentionEncoder(nn.Module):
                 Input feature dictionary
             zij_trunk:
                 [*, N_token, N_token, c_z] Trunk pair representation
+            atom_block_cache:
+                Optional precomputed AtomBlockCache
         Returns:
             [*, N_blocks, N_query, N_key, c_atom_pair] Blocked pair conditioning
         """
@@ -451,6 +467,7 @@ class AtomAttentionEncoder(nn.Module):
             zij_trunk=zij_trunk,
             n_query=self.n_query,
             n_key=self.n_key,
+            atom_block_cache=atom_block_cache,
         )
 
     def get_atom_reps(
@@ -460,6 +477,7 @@ class AtomAttentionEncoder(nn.Module):
         si_trunk: torch.Tensor | None = None,
         zij_trunk: torch.Tensor | None = None,
         atom_pair_term: torch.Tensor | None = None,
+        atom_block_cache: AtomBlockCache | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """
         Args:
@@ -474,6 +492,8 @@ class AtomAttentionEncoder(nn.Module):
             atom_pair_term:
                 [*, N_blocks, N_query, N_key, c_atom_pair] Precomputed output of
                 ``NoisyPositionEmbedder.project_atom_pair_term`` (optional)
+            atom_block_cache:
+                Optional precomputed AtomBlockCache
         Returns:
             ql:
                 [*, N_atom, c_atom] Atom single representation
@@ -487,7 +507,10 @@ class AtomAttentionEncoder(nn.Module):
         # cl: [*, N_atom, c_atom]
         # plm: [*, N_blocks, N_query, N_key, c_atom_pair]
         cl, plm = self.ref_atom_feature_embedder(
-            batch=batch, n_query=self.n_query, n_key=self.n_key
+            batch=batch,
+            n_query=self.n_query,
+            n_key=self.n_key,
+            atom_block_cache=atom_block_cache,
         )
 
         # Embed noisy atom positions and trunk embeddings
@@ -514,7 +537,11 @@ class AtomAttentionEncoder(nn.Module):
 
         # Add the combined single conditioning to the pair rep (line 13 - 14)
         cl_l, cl_m, atom_mask = convert_single_rep_to_blocks(
-            ql=cl, n_query=self.n_query, n_key=self.n_key, atom_mask=batch["atom_mask"]
+            ql=cl,
+            n_query=self.n_query,
+            n_key=self.n_key,
+            atom_mask=batch["atom_mask"],
+            atom_block_cache=atom_block_cache,
         )
 
         # Note to devs: in previous checkpoints before v13, linear_l and linear_m
@@ -541,6 +568,7 @@ class AtomAttentionEncoder(nn.Module):
         zij_trunk: torch.Tensor | None = None,
         use_high_precision_attention: bool = False,
         atom_pair_term: torch.Tensor | None = None,
+        atom_block_cache: AtomBlockCache | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """
         Args:
@@ -567,6 +595,10 @@ class AtomAttentionEncoder(nn.Module):
                 [*, N_atom, N_atom, c_z] Trunk pair representation (optional)
             use_high_precision_attention:
                 Whether to run attention in high precision
+            atom_pair_term:
+                Optional precomputed trunk pair term
+            atom_block_cache:
+                Optional precomputed AtomBlockCache
         Returns:
             ai:
                 [*, N_token, c_token] Token representation
@@ -579,6 +611,10 @@ class AtomAttentionEncoder(nn.Module):
                 Note: Converted to block format ahead of time due to reduce memory cost
         """
         atom_mask = batch["atom_mask"]  # Padding mask
+        if atom_block_cache is None:
+            atom_block_cache = build_atom_block_cache(
+                atom_mask=atom_mask, n_query=self.n_query, n_key=self.n_key
+            )
 
         atom_feat_args = (
             batch,
@@ -586,6 +622,7 @@ class AtomAttentionEncoder(nn.Module):
             si_trunk,
             zij_trunk,
             atom_pair_term,
+            atom_block_cache,
         )
         ql, cl, plm = checkpoint_section(
             fn=self.get_atom_reps,
@@ -602,6 +639,7 @@ class AtomAttentionEncoder(nn.Module):
             z=plm,
             mask=atom_mask,
             use_high_precision_attention=use_high_precision_attention,
+            atom_block_cache=atom_block_cache,
         )
 
         ql = ql * atom_mask.unsqueeze(-1)
@@ -695,6 +733,8 @@ class AtomAttentionDecoder(nn.Module):
         super().__init__()
 
         self.inf = inf
+        self.n_query = n_query
+        self.n_key = n_key
 
         self.linear_q_in = Linear(c_token, c_atom, **linear_init_params.linear_q_in)
 
@@ -725,6 +765,7 @@ class AtomAttentionDecoder(nn.Module):
         cl: torch.Tensor,
         plm: torch.Tensor,
         use_high_precision_attention: bool = False,
+        atom_block_cache: AtomBlockCache | None = None,
     ) -> torch.Tensor:
         """
         Args:
@@ -765,12 +806,18 @@ class AtomAttentionDecoder(nn.Module):
 
         # Atom transformer
         # [*, N_atom, c_atom]
+        atom_mask = batch["atom_mask"]
+        if atom_block_cache is None:
+            atom_block_cache = build_atom_block_cache(
+                atom_mask=atom_mask, n_query=self.n_query, n_key=self.n_key
+            )
         ql = self.atom_transformer(
             a=ql,
             s=cl,
             z=plm,
-            mask=batch["atom_mask"],  # Padding mask
+            mask=atom_mask,  # Padding mask
             use_high_precision_attention=use_high_precision_attention,
+            atom_block_cache=atom_block_cache,
         )
 
         # Compute updates for atom positions

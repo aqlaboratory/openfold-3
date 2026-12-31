@@ -45,6 +45,10 @@ from openfold3.core.model.structure.pocket_constraints import (
     _feature_mask,
     _pocket_sampling_enabled,
 )
+from openfold3.core.utils.atom_attention_block_utils import (
+    AtomBlockCache,
+    build_atom_block_cache,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +63,8 @@ class DiffusionRolloutCache:
     zij: torch.Tensor | None = None
     atom_pair_term: torch.Tensor | None = None
     pair_bias: list[torch.Tensor] | None = None
+    atom_block_cache: AtomBlockCache | None = None
+    atom_block_cache_dec: AtomBlockCache | None = None
 
 
 # Move this somewhere else?
@@ -183,10 +189,31 @@ class DiffusionModule(nn.Module):
             use_conditioning=use_conditioning,
             chunk_size=chunk_size,
         )
+        atom_mask = batch["atom_mask"]
+        atom_block_cache = build_atom_block_cache(
+            atom_mask=atom_mask,
+            n_query=self.atom_attn_enc.n_query,
+            n_key=self.atom_attn_enc.n_key,
+        )
+        if (
+            self.atom_attn_dec.n_query == self.atom_attn_enc.n_query
+            and self.atom_attn_dec.n_key == self.atom_attn_enc.n_key
+        ):
+            atom_block_cache_dec = atom_block_cache
+        else:
+            atom_block_cache_dec = build_atom_block_cache(
+                atom_mask=atom_mask,
+                n_query=self.atom_attn_dec.n_query,
+                n_key=self.atom_attn_dec.n_key,
+            )
         cache = DiffusionRolloutCache(
             atom_pair_term=self.atom_attn_enc.project_atom_pair_term(
-                batch=batch, zij_trunk=zij
+                batch=batch,
+                zij_trunk=zij,
+                atom_block_cache=atom_block_cache,
             ),
+            atom_block_cache=atom_block_cache,
+            atom_block_cache_dec=atom_block_cache_dec,
         )
         if self.cache_pair_bias:
             # The token mask is fixed for the whole rollout, so folding its
@@ -272,10 +299,14 @@ class DiffusionModule(nn.Module):
             )
             atom_pair_term = None
             pair_bias = None
+            atom_block_cache = None
+            atom_block_cache_dec = None
         else:
             zij = cache.zij
             atom_pair_term = cache.atom_pair_term
             pair_bias = cache.pair_bias
+            atom_block_cache = cache.atom_block_cache
+            atom_block_cache_dec = cache.atom_block_cache_dec
             si = self.diffusion_conditioning.condition_single(
                 batch=batch,
                 t=t,
@@ -297,6 +328,7 @@ class DiffusionModule(nn.Module):
             zij_trunk=zij,  # Use conditioned trunk representation
             atom_pair_term=atom_pair_term,
             use_high_precision_attention=use_high_precision_attention,
+            atom_block_cache=atom_block_cache,
         )
 
         ai = ai + self.linear_s(self.layer_norm_s(si))
@@ -324,6 +356,7 @@ class DiffusionModule(nn.Module):
             cl=cl,
             plm=plm,
             use_high_precision_attention=use_high_precision_attention,
+            atom_block_cache=atom_block_cache_dec,
         )
 
         xl_out = (
