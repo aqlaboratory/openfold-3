@@ -16,11 +16,15 @@ from pathlib import Path
 
 import biotite.structure as struc
 import numpy as np
+import torch
 
 from openfold3.core.data.io.structure.atom_array import read_atomarray_from_npz
 from openfold3.core.data.primitives.permutation.mol_labels import (
     assign_mol_permutation_ids,
     chain_connected_molecule_iter,
+)
+from openfold3.core.utils.permutation_alignment import (
+    get_sym_id_with_most_resolved_atoms,
 )
 from openfold3.tests.utils.custom_assert_utils import assert_atomarray_equal
 
@@ -89,3 +93,17 @@ def test_chain_connected_molecule_iter():
 
     # Verify that original atom_array was unchanged
     assert_atomarray_equal(atom_array, atom_array_original)
+
+
+def test_get_sym_id_with_most_resolved_atoms():
+    mol_sym_id = torch.tensor([1, 1, 1, 2, 2, 2])
+    resolved_mask = torch.tensor([True, False, False, True, True, True])
+    assert get_sym_id_with_most_resolved_atoms(resolved_mask, mol_sym_id) == (2, 3)
+
+    # Float 0/1 masks should behave identically to boolean masks
+    float_mask = resolved_mask.float()
+    assert get_sym_id_with_most_resolved_atoms(float_mask, mol_sym_id) == (2, 3)
+
+    # No resolved atoms: fall back to the first symmetry ID with count 0
+    empty_mask = torch.zeros_like(resolved_mask)
+    assert get_sym_id_with_most_resolved_atoms(empty_mask, mol_sym_id) == (1, 0)
