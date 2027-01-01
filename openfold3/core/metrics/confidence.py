@@ -124,6 +124,9 @@ def compute_ptm(
     if interface and asym_id is None:
         raise ValueError("asym_id is required when interface=True")
 
+    if not mask_i.any():
+        return torch.zeros(logits.shape[0], device=device, dtype=dtype)
+
     if asym_id is not None:
         asym_id = asym_id[mask_i].to(device=device)
 

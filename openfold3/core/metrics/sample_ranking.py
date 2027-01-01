@@ -237,6 +237,7 @@ def compute_chain_pair_iptm(
     token_mask = batch["token_mask"].bool()
     asym_id = batch["asym_id"].long()
     is_ligand = batch["is_ligand"].bool()
+    has_frame = has_frame.bool()
     device = logits.device
     dtype = logits.dtype
 

@@ -390,6 +390,56 @@ class TestConfidenceMetrics(unittest.TestCase):
         )
         assert torch.allclose(has_clash, torch.tensor([1.0]))
 
+    def test_compute_ptm_all_masked_returns_zeros(self):
+        S, N, B = 2, 4, 64
+        logits = torch.randn(S, N, N, B)
+        has_frame = torch.ones(S, N, dtype=torch.bool)
+        mask_i = torch.zeros(N, dtype=torch.bool)
+        asym_id = torch.tensor([1, 1, 2, 2], dtype=torch.long)
+
+        for interface in (False, True):
+            score = compute_ptm(
+                logits=logits,
+                has_frame=has_frame,
+                bin_min=0,
+                bin_max=32,
+                no_bins=B,
+                mask_i=mask_i,
+                asym_id=asym_id,
+                interface=interface,
+            )
+            assert score.shape == (S,)
+            assert score.dtype == logits.dtype
+            assert torch.allclose(score, torch.zeros(S, dtype=logits.dtype))
+
+    def test_compute_chain_pair_iptm_accepts_float_has_frame(self):
+        asym_id = torch.tensor([1, 1, 1, 2, 2, 2], dtype=torch.long)
+        batch, output, has_frame, ptm_kwargs = self._ranking_inputs(asym_id)
+        batch["is_ligand"] = torch.zeros(asym_id.numel(), dtype=torch.bool)
+
+        res_bool = compute_chain_pair_iptm(
+            batch=batch,
+            logits=output["pae_logits"],
+            has_frame=has_frame,
+            **ptm_kwargs,
+        )
+        res_float = compute_chain_pair_iptm(
+            batch=batch,
+            logits=output["pae_logits"],
+            has_frame=has_frame.float(),
+            **ptm_kwargs,
+        )
+        assert torch.allclose(
+            res_bool["chain_pair_iptm"]["(1,2)"],
+            res_float["chain_pair_iptm"]["(1,2)"],
+            atol=1e-6,
+        )
+        assert torch.allclose(
+            res_bool["bespoke_iptm"]["(1,2)"],
+            res_float["bespoke_iptm"]["(1,2)"],
+            atol=1e-6,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
