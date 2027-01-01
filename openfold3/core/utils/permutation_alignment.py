@@ -213,18 +213,19 @@ def get_sym_id_with_most_resolved_atoms(
             atoms. If there are no resolved atoms in the input, the first symmetry ID is
             returned.
     """
-    mol_sym_id = mol_sym_id[resolved_mask]
+    resolved_mol_sym_id = mol_sym_id[resolved_mask.bool()]
 
-    unique_sym_ids, n_resolved_atoms = torch.unique(mol_sym_id, return_counts=True)
+    unique_sym_ids, n_resolved_atoms = torch.unique(
+        resolved_mol_sym_id, return_counts=True
+    )
 
     # If no resolved atoms, return first sym_id
     if n_resolved_atoms.numel() == 0:
-        best_idx = 0
-    else:
-        best_idx = torch.argmax(n_resolved_atoms)
+        return int(mol_sym_id[0].item()), 0
 
-    best_sym_id = unique_sym_ids[best_idx].item()
-    n_resolved = n_resolved_atoms[best_idx].item()
+    best_idx = torch.argmax(n_resolved_atoms)
+    best_sym_id = int(unique_sym_ids[best_idx].item())
+    n_resolved = int(n_resolved_atoms[best_idx].item())
 
     return best_sym_id, n_resolved
 
